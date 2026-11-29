@@ -54,7 +54,7 @@ template<class V, class F> void cad_fields_extrude(V& v, F& f)
     v.ref(f.sketch_ref);
     v(f.distance); v(f.symmetric); v(f.mode); v(f.extrude_end); v(f.distance2); v(f.taper_deg); v(f.flip);
     v(f.up_to_face); v(f.extrude_src_face); v(f.up_to_point); v(f.target_body);
-    v(f.thin_in); v(f.thin_out); v(f.extrude_entities);
+    v(f.thin_in); v(f.thin_out); v(f.extrude_entities); v(f.extrude_cell); v(f.extrude_cell_at);
 }
 template<class V, class F> void cad_fields_dressup(V& v, F& f)
 {

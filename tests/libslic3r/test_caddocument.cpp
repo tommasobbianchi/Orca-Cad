@@ -80,6 +80,17 @@
 using namespace Slic3r;
 using Catch::Approx;   // Catch2 v3 scopes Approx under Catch:: (v2 had it unqualified)
 
+// An extrude that owns its entities: only to build kernel fixtures. The application must never make one (see set_extrude_loop).
+static int unlinked_extrude(CadDocument& doc, const std::vector<SketchEntity>& entities, const SketchPlane& plane, double distance,
+                            bool symmetric, BooleanMode mode, const std::string& name)
+{
+    CadFeature f;
+    f.type = CadFeatureType::Extrude; f.name = name; f.entities = entities; f.plane = plane;
+    f.distance = distance; f.symmetric = symmetric; f.mode = mode;
+    doc.features.push_back(f);
+    return int(doc.features.size()) - 1;
+}
+
 TEST_CASE("CadDocument profile sketch -> extrude -> solid", "[CadDocument]")
 {
     CadDocument doc;
@@ -7901,7 +7912,7 @@ TEST_CASE("crossing loops are cut into the cells of their subdivision", "[CadDoc
     double sum = 0.0;
     for (const SketchEngine::SketchCell& c : cells) {
         CadDocument d;
-        d.add_extrude_entities(c.outer, SketchPlane::XY(), 5.0, false, BooleanMode::New, "Cell");
+        unlinked_extrude(d, c.outer, SketchPlane::XY(), 5.0, false, BooleanMode::New, "Cell");
         REQUIRE(d.recompute());
         REQUIRE(d.bodies.size() == 1);
         sum += d.body_mass_properties(0).volume;
@@ -8769,7 +8780,7 @@ TEST_CASE("add_extrude_entities builds a plate with a bore", "[CadDocument][hole
     bore.radius = 30.0;
     entities.push_back(bore);
 
-    doc.add_extrude_entities(entities, SketchPlane::XY(), 10.0, false, BooleanMode::New, "Extrude1");
+    unlinked_extrude(doc, entities, SketchPlane::XY(), 10.0, false, BooleanMode::New, "Extrude1");
     REQUIRE(doc.recompute());
     REQUIRE(doc.error.empty());
     REQUIRE(doc.display_mesh.facets_count() > 0);
@@ -8798,7 +8809,7 @@ TEST_CASE("two disjoint circles extrude as two islands", "[CadDocument][holes]")
     SketchEntity b;
     b.type = SketchEntity::Type::Circle; b.center = Vec2d( 50, 0); b.radius = 20.0;
 
-    doc.add_extrude_entities({a, b}, SketchPlane::XY(), 10.0, false, BooleanMode::New, "Extrude1");
+    unlinked_extrude(doc, {a, b}, SketchPlane::XY(), 10.0, false, BooleanMode::New, "Extrude1");
 
     REQUIRE(doc.recompute());
     REQUIRE(doc.bodies.size() == 1);
@@ -8835,7 +8846,7 @@ TEST_CASE("add_extrude_entities builds a plate with a bore (clockwise circle)", 
     bore.radius = 30.0;
     entities.push_back(bore);
 
-    doc.add_extrude_entities(entities, cw_plane, 10.0, false, BooleanMode::New, "Extrude1");
+    unlinked_extrude(doc, entities, cw_plane, 10.0, false, BooleanMode::New, "Extrude1");
     REQUIRE(doc.recompute());
     REQUIRE(doc.error.empty());
     REQUIRE(doc.display_mesh.facets_count() > 0);
@@ -9890,7 +9901,7 @@ TEST_CASE("Ctrl multi-profile: one extrude per picked loop, same mode, all of th
     CadDocument doc;
     for (double x0 : {0.0, 30.0}) {
         const double x1 = x0 + 10.0;
-        doc.add_extrude_entities({use_line({x0, 0}, {x1, 0}), use_line({x1, 0}, {x1, 10}),
+        unlinked_extrude(doc, {use_line({x0, 0}, {x1, 0}), use_line({x1, 0}, {x1, 10}),
                                   use_line({x1, 10}, {x0, 10}), use_line({x0, 10}, {x0, 0})},
                                  SketchPlane::XY(), 5.0, false, BooleanMode::New, "Loop");
     }
@@ -11718,4 +11729,151 @@ TEST_CASE("Printed thread profile: M12 external meets a matching internal thread
     const double mid_overlap = vol(mid.Shape());
     INFO("whole overlap mm3 = " << overlap << ", middle = " << mid_overlap);
     CHECK(mid_overlap < 0.5);   // clearance 0.2 mm: the two solids may touch but not share volume
+}
+
+TEST_CASE("a cut plane that misses the body fails instead of leaving an empty body", "[CadDocument][cut]")
+{
+    for (const bool keep_lower : { true, false }) {
+        CadDocument doc;
+        const int sk = doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 20, 20, 10, "Box");
+        doc.add_extrude(sk, 20.0, false, BooleanMode::New, "Ext");
+        REQUIRE(doc.recompute());
+
+        // 90 mm above a 20 mm box: "both" has nothing above, "upper only" keeps nothing at all.
+        doc.add_cut(SketchPlane::XY(), 90.0, false, true, keep_lower, 0, "Miss");
+        CHECK_FALSE(doc.recompute());
+        CHECK_FALSE(doc.error.empty());
+    }
+}
+
+// A rectangle (optionally with a circle beside it) as the GUI draws it: line entities in one sketch.
+static std::vector<SketchEntity> loop_rect(double w, double h)
+{
+    const Vec2d p[4] = { { 0, 0 }, { w, 0 }, { w, h }, { 0, h } };
+    std::vector<SketchEntity> out(4);
+    for (int i = 0; i < 4; ++i) { out[i].p0 = p[i]; out[i].p1 = p[(i + 1) % 4]; }
+    return out;
+}
+
+static double volume_of(const CadDocument& doc, int body = 0)
+{
+    return double(SketchEngine::tessellate(doc.bodies[body].shape).volume());
+}
+
+TEST_CASE("an extrude of a picked loop follows the sketch when the sketch is edited", "[CadDocument][loop]")
+{
+    using Catch::Matchers::WithinRel;
+    CadDocument doc;
+    const int sk = doc.add_sketch_entities(loop_rect(170, 90), SketchPlane::XY(), "Sketch", {});
+    CadFeature ex;
+    ex.type = CadFeatureType::Extrude; ex.name = "Extrude"; ex.distance = 10;
+    doc.set_extrude_loop(ex, sk, loop_rect(170, 90));
+    doc.features.push_back(ex);
+    REQUIRE(doc.recompute());
+    CHECK_THAT(volume_of(doc), WithinRel(170.0 * 90 * 10, 1e-4));
+
+    CadFeature edited = doc.features[sk];
+    edited.entities = loop_rect(150, 120);
+    REQUIRE(doc.replace_feature(sk, edited));
+    CHECK_THAT(volume_of(doc), WithinRel(150.0 * 120 * 10, 1e-4));
+}
+
+TEST_CASE("an extrude of one of two loops follows only that loop", "[CadDocument][loop]")
+{
+    using Catch::Matchers::WithinRel;
+    std::vector<SketchEntity> ents = loop_rect(20, 10);
+    SketchEntity c; c.type = SketchEntity::Type::Circle; c.center = c.p0 = { 100, 0 }; c.radius = 5;
+    ents.push_back(c);
+    CadDocument doc;
+    const int sk = doc.add_sketch_entities(ents, SketchPlane::XY(), "Sketch", {});
+    CadFeature ex;
+    ex.type = CadFeatureType::Extrude; ex.name = "Extrude"; ex.distance = 10;
+    doc.set_extrude_loop(ex, sk, loop_rect(20, 10));
+    doc.features.push_back(ex);
+    REQUIRE(doc.recompute());
+
+    CadFeature edited = doc.features[sk];
+    edited.entities = loop_rect(40, 10);
+    edited.entities.push_back(c);
+    REQUIRE(doc.replace_feature(sk, edited));
+    CHECK_THAT(volume_of(doc), WithinRel(40.0 * 10 * 10, 1e-4));
+}
+
+TEST_CASE("a saved extrude that copied its loop is linked back to the sketch on load", "[CadDocument][loop]")
+{
+    using Catch::Matchers::WithinRel;
+    CadDocument doc;
+    const int sk = doc.add_sketch_entities(loop_rect(170, 90), SketchPlane::XY(), "Sketch", {});
+    unlinked_extrude(doc, loop_rect(170, 90), SketchPlane::XY(), 10, false, BooleanMode::New, "Extrude");   // as saved by old builds
+    REQUIRE(doc.recompute());
+
+    CadDocument loaded;
+    REQUIRE(loaded.deserialize_recipe(doc.serialize_recipe()));
+    CadFeature edited = loaded.features[sk];
+    edited.entities = loop_rect(150, 120);
+    REQUIRE(loaded.replace_feature(sk, edited));
+    CHECK_THAT(volume_of(loaded), WithinRel(150.0 * 120 * 10, 1e-4));
+}
+
+TEST_CASE("surface-revolve leaves the axis line of its own sketch out of the profile", "[CadDocument][surface][loop]")
+{
+    std::vector<SketchEntity> ents = loop_rect(10, 20);
+    for (SketchEntity& e : ents) { e.p0.x() += 50; e.p1.x() += 50; }
+    SketchEntity axis;
+    axis.p0 = { 0, 0 };
+    axis.p1 = { 0, 40 };
+    ents.push_back(axis);
+    CadDocument doc;
+    const int sk = doc.add_sketch_entities(ents, SketchPlane::XY(), "Sketch", {});
+    const int fi = doc.add_surface_revolve(sk, 360, 0, "Rev");
+    doc.features[fi].revolve_axis_entity = 4;
+    CHECK(doc.recompute());
+    CHECK(doc.error.empty());
+    REQUIRE(doc.bodies.size() == 1);
+    CHECK(CadDocument::is_sheet_shape(doc.bodies.back().shape));
+}
+
+TEST_CASE("an extrude of the region between two crossing shapes follows the sketch", "[CadDocument][loop]")
+{
+    using Catch::Matchers::WithinRel;
+    auto two = [](double b_left) {   // A = 0..20 x 0..10, B = b_left..30 x 5..15
+        std::vector<SketchEntity> out = loop_rect(20, 10);
+        for (SketchEntity e : loop_rect(30 - b_left, 10)) {
+            const Vec2d by(b_left, 5);
+            e.p0 += by;
+            e.p1 += by;
+            out.push_back(e);
+        }
+        return out;
+    };
+    CadDocument doc;
+    const int sk = doc.add_sketch_entities(two(10), SketchPlane::XY(), "Sketch", {});
+    std::vector<SketchEntity> picked;   // the overlap: the smallest cell
+    double smallest = 1e30;
+    for (const auto& cell : SketchEngine::arrangement_cells(doc.features[sk].entities, doc.features[sk].plane)) {
+        CadDocument probe;
+        CadFeature one;
+        one.type = CadFeatureType::Extrude; one.distance = 1; one.entities = cell.outer;
+        probe.features.push_back(one);
+        REQUIRE(probe.recompute());
+        if (volume_of(probe) < smallest) { smallest = volume_of(probe); picked = cell.outer; }
+    }
+    REQUIRE_THAT(smallest, WithinRel(50.0, 1e-4));
+    CadFeature ex;
+    ex.type = CadFeatureType::Extrude; ex.name = "Extrude"; ex.distance = 10;
+    doc.set_extrude_loop(ex, sk, picked);
+    CHECK(ex.sketch_ref == sk);
+    CHECK(ex.entities.empty());
+    doc.features.push_back(ex);
+    REQUIRE(doc.recompute());
+    CHECK_THAT(volume_of(doc), WithinRel(500.0, 1e-4));
+
+    std::string blob;
+    blob = doc.serialize_recipe();
+    CadDocument loaded;
+    REQUIRE(loaded.deserialize_recipe(blob));
+    CadFeature edited = loaded.features[sk];
+    edited.entities = two(5);
+    REQUIRE(loaded.replace_feature(sk, edited));
+    CHECK_THAT(volume_of(loaded), WithinRel(750.0, 1e-4));
 }

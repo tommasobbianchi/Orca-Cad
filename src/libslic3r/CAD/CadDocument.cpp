@@ -23,6 +23,8 @@
 #include <Standard_Failure.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <tuple>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -1035,23 +1037,131 @@ int CadDocument::add_extrude(int sketch_ref, double distance, bool symmetric,
     return append_feature(f);
 }
 
-int CadDocument::add_extrude_entities(const std::vector<SketchEntity>& entities,
-                                      const SketchPlane& plane, double distance,
-                                      bool symmetric, BooleanMode mode, const std::string& name)
+// Which entities of the sketch bound a region of crossing curves, and where its centre sits in their box (0..1 each way).
+static std::pair<std::vector<int>, Vec2d> describe_cell(const CadFeature& sk, const SketchEngine::SketchCell& cell)
 {
-    // Self-contained extrude of a single loop: the entity subset lives on the feature
-    // itself (sketch_ref = -1), so build_sketch_wire(f) uses f.entities directly. The
-    // source sketch stays a separate feature, so its other loops remain selectable.
-    CadFeature f;
-    f.type       = CadFeatureType::Extrude;
-    f.name       = name;
-    f.sketch_ref = -1;
-    f.entities   = entities;
-    f.plane      = plane;
-    f.distance   = distance;
-    f.symmetric  = symmetric;
-    f.mode       = mode;
-    return append_feature(f);
+    auto edges = [&](const SketchEntity& e) {
+        std::vector<TopoDS_Edge> out;
+        for (const TopoDS_Wire& w : SketchEngine::entities_to_wires({ e }, sk.plane))
+            for (TopExp_Explorer x(w, TopAbs_EDGE); x.More(); x.Next()) out.push_back(TopoDS::Edge(x.Current()));
+        return out;
+    };
+    auto at = [&](const TopoDS_Edge& e, double t) {   // plane coordinates of a point of the edge, t in 0..1
+        BRepAdaptor_Curve c(e);
+        const gp_Pnt p = c.Value(c.FirstParameter() + t * (c.LastParameter() - c.FirstParameter()));
+        const Vec3d d = Vec3d(p.X(), p.Y(), p.Z()) - sk.plane.origin;
+        return std::make_pair(p, Vec2d(d.dot(sk.plane.x_axis), d.dot(sk.plane.y_axis)));
+    };
+    std::vector<std::vector<TopoDS_Edge>> source;
+    for (const SketchEntity& e : sk.entities) source.push_back(e.construction ? std::vector<TopoDS_Edge>{} : edges(e));
+    std::set<int> ids;
+    Vec2d sum(0, 0);
+    int   n = 0;
+    auto boundary = [&](const std::vector<SketchEntity>& pieces) {
+        for (const SketchEntity& p : pieces)
+            for (const TopoDS_Edge& e : edges(p)) {
+                const auto mid = at(e, 0.5);
+                sum += mid.second;
+                ++n;
+                const TopoDS_Vertex v = BRepBuilderAPI_MakeVertex(mid.first).Vertex();
+                int    best = -1;
+                double d    = 1e-3;
+                for (int i = 0; i < int(source.size()); ++i)
+                    for (const TopoDS_Edge& s : source[i]) {
+                        BRepExtrema_DistShapeShape dist(v, s);
+                        if (dist.IsDone() && dist.Value() < d) { d = dist.Value(); best = i; }
+                    }
+                if (best >= 0) ids.insert(best);
+            }
+    };
+    boundary(cell.outer);
+    for (const auto& h : cell.holes) boundary(h);
+    Vec2d lo(1e30, 1e30), hi(-1e30, -1e30);
+    for (int i : ids)
+        for (const TopoDS_Edge& s : source[i])
+            for (int k = 0; k <= 16; ++k) {
+                const Vec2d p = at(s, k / 16.0).second;
+                lo = lo.cwiseMin(p);
+                hi = hi.cwiseMax(p);
+            }
+    Vec2d centre(0, 0);
+    if (n > 0 && !ids.empty())
+        centre = (sum / n - lo).cwiseQuotient((hi - lo).cwiseMax(Vec2d(1e-9, 1e-9)));
+    return { std::vector<int>(ids.begin(), ids.end()), centre };
+}
+
+// The region an extrude_cell names, as it is in the sketch now.
+static std::vector<SketchEntity> find_cell(const CadFeature& sk, const std::vector<int>& ids, const Vec2d& at)
+{
+    std::vector<SketchEntity> out;
+    double best = 1e30;
+    if (SketchEngine::arrangement_needed(sk.entities))
+        for (const SketchEngine::SketchCell& cell : SketchEngine::arrangement_cells(sk.entities, sk.plane)) {
+            const auto d = describe_cell(sk, cell);
+            if (d.first != ids || (d.second - at).squaredNorm() >= best) continue;
+            best = (d.second - at).squaredNorm();
+            out  = cell.outer;
+            for (const auto& h : cell.holes) out.insert(out.end(), h.begin(), h.end());
+        }
+    if (out.empty())
+        throw std::runtime_error(format(_u8L("extrude: the region picked in %1% no longer exists — pick it again"), sk.name));
+    return out;
+}
+
+void CadDocument::set_extrude_loop(CadFeature& f, int sketch_ref, const std::vector<SketchEntity>& picked) const
+{
+    const CadFeature& sk = features[sketch_ref];
+    auto same = [](const SketchEntity& a, const SketchEntity& b) {
+        auto at = [](const Vec2d& u, const Vec2d& v) { return (u - v).squaredNorm() < 1e-12; };
+        auto eq = [](double u, double v) { return std::abs(u - v) < 1e-9; };
+        return a.type == b.type && a.construction == b.construction && at(a.p0, b.p0) && at(a.p1, b.p1) && at(a.center, b.center)
+            && eq(a.radius, b.radius) && eq(a.start_angle, b.start_angle) && eq(a.end_angle, b.end_angle) && eq(a.rminor, b.rminor)
+            && eq(a.rotation, b.rotation) && a.ctrl.size() == b.ctrl.size() && std::equal(a.ctrl.begin(), a.ctrl.end(), b.ctrl.begin(), at);
+    };
+    // ponytail: indices into the sketch; deleting and redrawing lines of a sketch shifts a PARTIAL pick. Stable entity ids if that bites.
+    f.sketch_ref = sketch_ref;
+    f.plane      = sk.plane;
+    f.entities.clear();
+    f.extrude_entities.clear();
+    f.extrude_cell.clear();
+    std::vector<int> ids;
+    for (const SketchEntity& p : picked) {
+        int hit = -1;
+        for (int i = 0; i < int(sk.entities.size()) && hit < 0; ++i)
+            if (same(p, sk.entities[i]) && std::find(ids.begin(), ids.end(), i) == ids.end()) hit = i;
+        if (hit >= 0) { ids.push_back(hit); continue; }
+        // A cut piece of a crossing curve: this is a region between curves. Remember which one, not its shape.
+        f.extrude_cell = { -1 };   // matches no region, so a pick that cannot be tied to the sketch fails loudly on rebuild
+        if (SketchEngine::arrangement_needed(sk.entities))
+            for (const SketchEngine::SketchCell& cell : SketchEngine::arrangement_cells(sk.entities, sk.plane)) {
+                std::vector<SketchEntity> all = cell.outer;
+                for (const auto& h : cell.holes) all.insert(all.end(), h.begin(), h.end());
+                if (all.size() != picked.size() || !std::equal(all.begin(), all.end(), picked.begin(), same)) continue;
+                std::tie(f.extrude_cell, f.extrude_cell_at) = describe_cell(sk, cell);
+                break;
+            }
+        return;
+    }
+    const auto drawn = std::count_if(sk.entities.begin(), sk.entities.end(), [](const SketchEntity& e) { return !e.construction; });
+    // The whole sketch picked: no list, so a hole added later is included too.
+    f.extrude_entities = std::ptrdiff_t(ids.size()) == drawn ? std::vector<int>{} : ids;
+}
+
+// Older builds saved a click-picked extrude as a copy of its loop. While the copy still matches the sketch, link it back.
+void CadDocument::relink_copied_loops()
+{
+    for (int i = 0; i < int(features.size()); ++i) {
+        CadFeature& f = features[i];
+        if (f.type != CadFeatureType::Extrude || f.sketch_ref >= 0 || f.extrude_src_face >= 0 || f.entities.empty()) continue;
+        for (int s = i - 1; s >= 0; --s) {
+            const CadFeature& sk = features[s];
+            if (sk.type != CadFeatureType::Sketch || (sk.plane.origin - f.plane.origin).norm() > 1e-6
+                || (sk.plane.normal - f.plane.normal).norm() > 1e-6 || (sk.plane.x_axis - f.plane.x_axis).norm() > 1e-6) continue;
+            CadFeature linked = f;
+            set_extrude_loop(linked, s, f.entities);
+            if (linked.sketch_ref == s) { f = linked; break; }
+        }
+    }
 }
 
 int CadDocument::add_extrude_face(int src_face, double distance, bool symmetric,
@@ -1485,23 +1595,6 @@ int CadDocument::add_revolve(int sketch_ref, double angle, int axis, bool flip,
     f.type          = CadFeatureType::Revolve;
     f.name          = name;
     f.sketch_ref    = sketch_ref;
-    f.revolve_angle = angle;
-    f.revolve_axis  = axis;
-    f.flip          = flip;
-    f.mode          = mode;
-    return append_feature(f);
-}
-
-int CadDocument::add_revolve_entities(const std::vector<SketchEntity>& entities,
-                                      const SketchPlane& plane, double angle, int axis,
-                                      bool flip, BooleanMode mode, const std::string& name)
-{
-    CadFeature f;
-    f.type          = CadFeatureType::Revolve;
-    f.name          = name;
-    f.sketch_ref    = -1;
-    f.entities      = entities;
-    f.plane         = plane;
     f.revolve_angle = angle;
     f.revolve_axis  = axis;
     f.flip          = flip;
@@ -3301,7 +3394,13 @@ void CadDocument::apply_feature(TopoDS_Shape& result, bool& have_body,
                     sk_subset.entities.push_back(sk0.entities[size_t(id)]);
                 }
             }
-            const CadFeature& sk = f.extrude_entities.empty() ? sk0 : sk_subset;
+            if (!f.extrude_cell.empty()) {
+                sk_subset = sk0;
+                sk_subset.entities = find_cell(sk0, f.extrude_cell, f.extrude_cell_at);
+                sk_subset.entity_constraints.clear();
+                sk_subset.constraints.clear();
+            }
+            const CadFeature& sk = f.extrude_entities.empty() && f.extrude_cell.empty() ? sk0 : sk_subset;
             // Imported rigid art (Text/SVG) extrudes via the faces-with-holes path
             // (with its placement transform applied); otherwise build the sketch's planar
             // region (outer loop + holes) from entities/profile/shape.
@@ -3495,7 +3594,10 @@ void CadDocument::apply_feature(TopoDS_Shape& result, bool& have_body,
         const CadFeature& sk = features[f.sketch_ref];
         if (sk.type != CadFeatureType::Sketch && sk.type != CadFeatureType::Project)
             throw std::runtime_error("surface-revolve: ref is not a sketch");
-        TopoDS_Wire wire = build_sketch_wire(sk);
+        CadFeature profile = sk;   // the axis line is not part of what turns (the solid Revolve skips it as an open stroke)
+        if (f.revolve_axis_entity >= 0 && f.revolve_axis_entity < int(profile.entities.size()))
+            profile.entities.erase(profile.entities.begin() + f.revolve_axis_entity);
+        TopoDS_Wire wire = build_sketch_wire(profile);
         if (wire.IsNull()) throw std::runtime_error(_u8L("surface-revolve: empty profile"));
         gp_Ax1 axis = revolve_axis_of(f, sk);
         // Same angle rules as the solid Revolve (flip reverses it, and a negative sweep is a
@@ -4220,6 +4322,12 @@ void CadDocument::apply_cut(std::vector<CadBody>& bodies, const CadFeature& f) c
         if (!common.IsDone()) throw std::runtime_error(_u8L("cut operation failed"));
         lower_piece = common.Shape();
     }
+
+    // A plane that misses the body gives an empty compound without any OCCT error.
+    const TopAbs_ShapeEnum kind = TopExp_Explorer(target, TopAbs_SOLID).More() ? TopAbs_SOLID : TopAbs_FACE;
+    auto empty = [kind](const TopoDS_Shape& s) { return !TopExp_Explorer(s, kind).More(); };
+    if ((f.cut_keep_upper && empty(upper_piece)) || (f.cut_keep_lower && empty(lower_piece)))
+        throw std::runtime_error(_u8L("cut: the plane does not cross the body"));
 
     if (f.cut_keep_upper && f.cut_keep_lower) {
         bodies[tgt].shape = upper_piece;
@@ -6195,6 +6303,7 @@ bool CadDocument::deserialize_recipe(const std::string& blob)
             }
             rollback_index = (marker >= 0 && marker < int32_t(features.size())) ? int(marker) : -1;
             // AFTER the rebuild, never before: recompute() replaces the bodies vector wholesale.
+            relink_copied_loops();
             const bool ok = recompute();
             for (const auto& kv : named)
                 if (kv.first < bodies.size()) {
@@ -6217,6 +6326,7 @@ bool CadDocument::deserialize_recipe(const std::string& blob)
             features.assign(size_t(n), CadFeature{});
             for (CadFeature& f : features) f.load_flat_v4(ar);
             ar(variables);
+            relink_copied_loops();
             return recompute();
         }
         // v < 4: the field lists for v2/v3 no longer exist in this code, so those files

@@ -101,3 +101,9 @@ if (UNIX AND NOT APPLE AND TARGET OrcaSlicer)
     add_subdirectory(cli)
 endif ()
 
+
+# Every Design tool has a proof case or sits in the shrink-only backlog (scripts/CAD/proof): a new tool without one fails here.
+find_package(Python3 COMPONENTS Interpreter)
+if (Python3_FOUND)
+    add_test(NAME cad_proof_coverage COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/CAD/proof/proof.py --coverage)
+endif ()

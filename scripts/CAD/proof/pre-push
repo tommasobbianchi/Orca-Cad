@@ -1,0 +1,15 @@
+#!/bin/bash
+# git pre-push hook: CAD changes leave this machine only after gate.sh has passed on exactly those sources.
+top=$(git rev-parse --show-toplevel) || exit 0
+[ -x "$top/scripts/CAD/proof/stamp.sh" ] || exit 0   # a branch from before the proofs
+stamps="$(git rev-parse --git-common-dir)/cad-proof-ok"
+while read -r _ sha _ _; do
+    case $sha in *[!0]*) ;; *) continue ;; esac      # a deleted branch
+    git cat-file -e "$sha:scripts/CAD/proof/gate.sh" 2>/dev/null || continue
+    h=$("$top/scripts/CAD/proof/stamp.sh" "$sha")
+    grep -qx "$h" "$stamps" 2>/dev/null && continue
+    echo "push refused: the Design tool proofs have not passed on the CAD sources of $sha" >&2
+    echo "build, then run: scripts/CAD/proof/gate.sh build/src/Release/orca-slicer" >&2
+    exit 1
+done
+exit 0

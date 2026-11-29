@@ -3457,6 +3457,15 @@ DesignPanel::DesignPanel(wxWindow* parent)
                     m_edit_index = -1;
                     refresh_tree();
                     sync_sketch_display();
+                } else {
+                    // A later feature cannot be rebuilt on the edited sketch: the document is back as it was. Say so, and let go of
+                    // the edit — dropping it in silence left the tab "editing" and refusing everything after.
+                    const wxString why = wxString::FromUTF8(m_doc.error);
+                    m_edit_index = -1;
+                    m_doc.recompute();
+                    refresh_tree();
+                    sync_sketch_display();
+                    set_status(StatusKind::Error, _L("Sketch change not applied: ") + why);
                 }
                 return;
             }
@@ -3588,7 +3597,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
         // any stale solid face/edge pick so Extrude treats this loop as the profile.
         m_sel_solid_face = m_sel_solid_edge = -1;
         m_pick_face = m_pick_face_body = -1;
-        if (sketch_take_pick(feat, entity)) { refresh_preview(); set_tree_selection(feat); return; }
+        if (sketch_take_pick(feat, entity)) { set_tree_selection(feat); refresh_preview(); return; }   // preview last: its error must stay in the status line
         // Rib card open: point at the LINE, do not type its index. 'Entity index' was a bare
         // wxSpinCtrl ranged 0-999 standing in for a line sitting visible on screen, with nothing
         // anywhere telling you which integer was which — the purest case of the thing this epic
@@ -3632,7 +3641,11 @@ DesignPanel::DesignPanel(wxWindow* parent)
         // clicking the profiles in the viewport instead of hunting rows in a check-list. The
         // list stays visible as the typed half and still shows the order, which matters here —
         // loft order is not commutative.
-        if (m_active == Tool::Loft && m_loft_list != nullptr) {
+        const bool surf_loft = m_active == Tool::SurfaceLoft;
+        CheckListField* loft_list = m_active == Tool::Loft ? m_loft_list : surf_loft ? m_surf_loft_list : nullptr;
+        if (loft_list != nullptr) {
+            const auto& sketch_idx = surf_loft ? m_surf_loft_sketch_idx : m_loft_sketch_idx;
+            const auto& row_loop   = surf_loft ? m_surf_loft_row_loop : m_loft_row_loop;
             // A sketch with several closed loops has one row per loop: the click names a loop by the stroke it hit, or, inside a
             // region, by the entities of the region that was picked.
             const std::vector<SketchEntity> inside = region >= 0 && entity < 0 ? m_viewport->selected_loop_entities() : std::vector<SketchEntity>{};
@@ -3640,10 +3653,10 @@ DesignPanel::DesignPanel(wxWindow* parent)
                 return a.type == b.type && a.p0 == b.p0 && a.p1 == b.p1 && a.center == b.center && a.radius == b.radius;
             };
             int rows_of_feat = 0, hit_row = -1;
-            for (size_t i = 0; i < m_loft_sketch_idx.size() && i < m_loft_list->GetCount(); ++i) {
-                if (m_loft_sketch_idx[i] != feat) continue;
+            for (size_t i = 0; i < sketch_idx.size() && i < loft_list->GetCount(); ++i) {
+                if (sketch_idx[i] != feat) continue;
                 ++rows_of_feat;
-                const std::vector<int>& loop = m_loft_row_loop[i];
+                const std::vector<int>& loop = row_loop[i];
                 if (loop.empty()) { hit_row = int(i); continue; }
                 for (int id : loop) {
                     if (id == entity || (!inside.empty() && id < int(m_doc.features[feat].entities.size())
@@ -3651,7 +3664,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
                 }
             }
             if (hit_row >= 0) {
-                m_loft_list->Check(unsigned(hit_row), !m_loft_list->IsChecked(unsigned(hit_row)));
+                loft_list->Check(unsigned(hit_row), !loft_list->IsChecked(unsigned(hit_row)));
                 refresh_preview();
             } else if (rows_of_feat > 1) {
                 set_status(StatusKind::Warning, _L("This sketch has several closed shapes: click the outline of the one to use, or tick its row"));
@@ -4707,7 +4720,15 @@ void DesignPanel::sync_sketch_display()
     std::vector<std::vector<SketchEntity>> consumed_loops;
     for (const CadFeature& f : m_doc.features) {
         if ((f.type != CadFeatureType::Extrude && f.type != CadFeatureType::SmBase && f.type != CadFeatureType::SmContourFlange) || !f.enabled) continue;
-        if (f.sketch_ref >= 0 && f.sketch_ref < n)        consumed[f.sketch_ref] = true;
+        if (f.sketch_ref >= 0 && f.sketch_ref < n) {
+            if (f.type == CadFeatureType::Extrude && !f.extrude_cell.empty()) continue;   // one region of crossing curves: the others stay pickable
+            if (f.type != CadFeatureType::Extrude || f.extrude_entities.empty()) { consumed[f.sketch_ref] = true; continue; }
+            const std::vector<SketchEntity>& all = m_doc.features[f.sketch_ref].entities;
+            std::vector<SketchEntity> taken;
+            for (int id : f.extrude_entities)
+                if (id >= 0 && id < int(all.size())) taken.push_back(all[id]);
+            consumed_loops.push_back(std::move(taken));
+        }
         else if (f.sketch_ref < 0 && !f.entities.empty()) consumed_loops.push_back(f.entities);
     }
     // Two loops match when their entities are the same geometry in the same order — the
@@ -5428,7 +5449,7 @@ void DesignPanel::on_add_extrude()
         idx = m_doc.add_extrude_face(m_extrude_face_src, m_distance->GetValue(), false, mode, name);
         m_extrude_face_src = -1;          // consume the face-profile selection
     } else if (extrude_uses_loop()) {
-        // Extrude just the selected loop (its entity subset), leaving the source sketch's
+        // Extrude just the selected loop (linked to those entities of the sketch), leaving the source sketch's
         // other loops intact and still selectable.
         if (::getenv("ORCA_CAD_PICK_TRACE"))
             std::fprintf(stderr, "[pick] on_add_extrude: feat=%d reg=%d ents=%zu\n",
@@ -5442,8 +5463,8 @@ void DesignPanel::on_add_extrude()
         for (size_t gi = 0; gi < groups.size(); ++gi) {
             if (gi > 0) m_feature_counter++;
             const std::string gname = gi == 0 ? name : feature_name(_L("Extrude"));
-            idx = m_doc.add_extrude_entities(groups[gi], m_doc.features[m_extrude_sketch_ref].plane,
-                                             m_distance->GetValue(), false, mode, gname);
+            idx = m_doc.add_extrude(m_extrude_sketch_ref, m_distance->GetValue(), false, mode, gname);
+            m_doc.set_extrude_loop(m_doc.features[idx], m_extrude_sketch_ref, groups[gi]);   // stays parametric
         }
         m_viewport->clear_loop_pick();   // consume the loop selection
     } else {
@@ -11420,11 +11441,8 @@ CadFeature DesignPanel::build_candidate(Tool t) const
                 f.extrude_src_face = m_extrude_face_src;
                 f.sketch_ref       = -1;
             } else if (extrude_uses_loop()) {
-                // Just the click-selected loop: carry its entity subset on the feature
-                // (sketch_ref = -1 -> build_sketch_wire uses f.entities).
-                f.sketch_ref = -1;
-                f.entities   = m_viewport->selected_loop_entities();
-                f.plane      = m_doc.features[m_extrude_sketch_ref].plane;
+                // Just the click-selected loop of the sketch (same linking as the commit).
+                m_doc.set_extrude_loop(f, m_extrude_sketch_ref, m_viewport->selected_loop_entities());
             } else {
                 f.sketch_ref = m_extrude_sketch_ref;
                 // On-face engraving Cut against the host body (matches the commit).
@@ -11954,11 +11972,17 @@ bool DesignPanel::mcp_card_set(const std::string& key, double v)
     if (key == "law")             { if (!combo(m_dressup_law)) return false; m_dressup_size2->Enable(int(v) == 1); refresh_preview(); return true; }
     if (key == "dressup_type")    { if (!combo(m_dressup_type)) return false; refresh_preview(); return true; }
     if (key == "distance")        return spin(m_distance);
+    if (key == "mate_a")          { if (!combo(m_mate_cs_a)) return false; refresh_preview(); return true; }
+    if (key == "mate_b")          { if (!combo(m_mate_cs_b)) return false; refresh_preview(); return true; }
+    if (key == "xf_dx")           return spin(m_xf_dx);
+    if (key == "xf_dy")           return spin(m_xf_dy);
+    if (key == "xf_dz")           return spin(m_xf_dz);
     if (key == "thin_in")         return spin(m_thin_in);
     if (key == "thin_out")        return spin(m_thin_out);
     if (key == "shell_thickness") return spin(m_shell_thickness);
     if (key == "draft_angle")     return spin(m_draft_angle);
     if (key == "add_shell_face")  { if (m_shell_add_btn) { wxCommandEvent e(wxEVT_BUTTON); m_shell_add_btn->GetEventHandler()->ProcessEvent(e); } return true; }
+    if (key == "add_delete_face") { if (m_del_face_add_btn) { wxCommandEvent e(wxEVT_BUTTON); m_del_face_add_btn->GetEventHandler()->ProcessEvent(e); } return m_del_face_add_btn != nullptr; }
     if (key == "add_draft_face")  { if (m_draft_add_btn) { wxCommandEvent e(wxEVT_BUTTON); m_draft_add_btn->GetEventHandler()->ProcessEvent(e); } return true; }
     if (key == "pattern_what")    { if (!combo(m_pattern_what)) return false; sync_pattern_mode(); refresh_preview(); return true; }
     if (key == "pattern_type")    { if (!combo(m_pattern_type)) return false; sync_pattern_mode(); refresh_preview(); return true; }

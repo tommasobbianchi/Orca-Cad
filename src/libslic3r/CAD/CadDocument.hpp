@@ -265,6 +265,10 @@ struct CadFeature {
     // way: disjoint regions are refused). Set, the chosen loops become separate regions (nested loops are holes) and each is
     // extruded - one feature, several islands.
     std::vector<int> extrude_entities;
+    // Extrude of ONE region cut out by crossing curves: the sketch entities that bound it, and which of the regions they bound
+    // (its centre, as a fraction of their box). The region is found again on every rebuild, so the extrude follows sketch edits.
+    std::vector<int> extrude_cell;
+    Vec2d            extrude_cell_at{0, 0};
 
     // Pattern along a curve: when pattern_curve_sketch >= 0 this mode takes precedence over
     // linear/circular. Copies are placed at equal-parameter points along entity
@@ -796,10 +800,11 @@ public:
     bool solve_sketch_feature(int index);
     int  add_extrude(int sketch_ref, double distance, bool symmetric,
                      BooleanMode mode, const std::string& name);
-    // Extrude a single loop given directly as entities (sketch_ref = -1, plane carried).
-    int  add_extrude_entities(const std::vector<SketchEntity>& entities,
-                              const SketchPlane& plane, double distance, bool symmetric,
-                              BooleanMode mode, const std::string& name);
+    // Make `f` extrude the picked loop(s) OF sketch `sketch_ref`, so that editing the sketch moves the solid. A region
+    // between crossing curves is remembered by the entities that bound it. Nothing is ever copied: there is no way here to
+    // build a feature that holds its own copy of a sketch's lines, so do not add one.
+    void set_extrude_loop(CadFeature& f, int sketch_ref, const std::vector<SketchEntity>& picked) const;
+    void relink_copied_loops();   // run on load
     // Extrude an existing solid FACE (global face id on the body) as the profile.
     int  add_extrude_face(int src_face, double distance, bool symmetric,
                           BooleanMode mode, const std::string& name);
@@ -833,10 +838,6 @@ public:
                     const std::string& name);
     int  add_revolve(int sketch_ref, double angle, int axis, bool flip,
                      BooleanMode mode, const std::string& name);
-    // Self-contained revolve of a single loop given directly as entities (sketch_ref=-1).
-    int  add_revolve_entities(const std::vector<SketchEntity>& entities,
-                              const SketchPlane& plane, double angle, int axis, bool flip,
-                              BooleanMode mode, const std::string& name);
     // Sweep the profile Sketch (profile_sketch_ref) along the path Sketch (path_sketch_ref).
     int  add_pattern(bool circular, int count, double spacing, int dir,
                      double angle_deg, int target_body, const std::string& name);
