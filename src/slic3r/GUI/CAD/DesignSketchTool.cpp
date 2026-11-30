@@ -206,6 +206,7 @@ void DesignSketchTool::begin_edit(const std::vector<SketchEntity>& entities,
         else if (c.type == T::Radius)                                                                            a.kind = DimType::Radius;
         else if (c.type == T::Angle)                                                                             a.kind = DimType::Angle;
         else continue;
+        if (c.type == T::Angle) a.value = c.value * 180.0 / M_PI;   // stored in radians, shown and typed in degrees
         a.orient = c.type == T::DistanceX ? 1 : c.type == T::DistanceY ? 2 : 0;
         m_dimensions.push_back(a);
     }
@@ -976,7 +977,7 @@ void DesignSketchTool::record_dimension_constraint(double v)
         upsert_dimension_constraint(c); break;
     case DimType::Angle:
         c.type = SketchConstraintType::Angle;
-        c.ea = m_selection[0]; c.eb = m_selection[1]; c.value = v;
+        c.ea = m_selection[0]; c.eb = m_selection[1]; c.value = v * M_PI / 180.0;
         upsert_dimension_constraint(c); break;
     case DimType::Distance: {
         const int ia = m_selection[0], ib = m_selection[1];
@@ -1540,6 +1541,9 @@ SketchEntityConstraintDef DesignSketchTool::constraint_for(const DimAnnot& a) co
     case DimType::DistanceToLine:
         c.type = SketchConstraintType::PointOnLine;
         c.ea = a.ea; c.ra = a.ra; c.eb = a.eb; c.value = a.value;
+        break;
+    case DimType::Angle:   // between two lines; a single line's angle to +X is geometry only, not a constraint
+        if (a.eb >= 0) { c.type = SketchConstraintType::Angle; c.ea = a.ea; c.eb = a.eb; c.value = a.value * M_PI / 180.0; }
         break;
     default: break;
     }

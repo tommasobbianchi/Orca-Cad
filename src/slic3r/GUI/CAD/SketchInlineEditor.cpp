@@ -98,6 +98,9 @@ void SketchInlineEditor::open(const wxPoint& canvas_px, double value, const std:
     // appears is what makes typing land without a click. There is no window manager to consult.
     m_focus_pending = true;
     ux_trace("open", m_title, "prefill=" + v);
+    // Opened from a menu or toolbar nothing else repaints the canvas: without this the field is not drawn until the
+    // pointer moves, and what is typed meanwhile is lost.
+    if (request_frame) request_frame();
 }
 
 void SketchInlineEditor::close()

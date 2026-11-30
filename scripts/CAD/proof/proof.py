@@ -13,6 +13,8 @@ A case (cases/<name>.py) only says HOW to use the tool:
 Optional: def check(app, before, after) -> str | None   # tool-specific outcome, returns what is wrong
           def observe(app) -> list of number lists         # what the tool makes that is no solid (compared like bodies)
 
+A tool used inside a sketch sets SKETCH = True: see prove_sketch for its contract and invariants.
+
 The invariants (no expected numbers needed):
     builds     the tool adds a feature, no document error, and changes the model
     follows    editing the sketch afterwards == building from scratch with the new value
@@ -32,7 +34,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 OFFER = os.path.join(HERE, "..", "..", "..", "src", "slic3r", "GUI", "CAD", "DesignOffer.hpp")
 
-BACKLOG_MAX = 87   # tools without a case when this was last lowered: lower it with every case written, never raise it
+BACKLOG_MAX = 22   # tools without a case when this was last lowered: lower it with every case written, never raise it
 
 
 class App:
@@ -156,7 +158,73 @@ def need(cond, what):
         raise Failed(what)
 
 
+def sketch_state(app):
+    """What the open sketch holds, rounded so a save/reload compares equal."""
+    d = app.call("sketch_describe")
+
+    def num(v):
+        return [num(x) for x in v] if isinstance(v, list) else round(v, 3) if isinstance(v, float) else v
+    return {"entities": [{k: num(v) for k, v in e.items()} for e in d["entities"]], "constraints": d.get("constraint_list", [])}
+
+
+def committed_state(app, sketch=0):
+    app.call("sketch_edit", sketch=sketch)
+    s = sketch_state(app)
+    app.call("sketch_cancel")
+    return s
+
+
+def prove_sketch(app, case):
+    """A tool used inside a sketch.  SKETCH = True; SHAPES = [sketch_add arguments]; apply(app); check(before, after).
+        acts     the tool changes the sketch the way check() says
+        commits  leaving the sketch keeps exactly that
+        undo     undo removes the sketch, redo brings it back as it was
+        reload   save + reopen holds exactly that"""
+    done = []
+    app.new()
+    app.call("sketch_begin", plane="XY")
+    for sh in getattr(case, "SHAPES", []):
+        app.call("sketch_add", **sh)
+    app.view("top")
+    before = sketch_state(app)
+    case.apply(app)
+    after = sketch_state(app)
+    need(after != before, "acts: the sketch did not change")
+    why = case.check(before, after)
+    need(not why, "acts: %s (%s)" % (why, [e["type"] for e in after["entities"]]))
+    done.append("acts")
+
+    app.call("sketch_commit")
+    time.sleep(0.8)
+    need(app.measure()["features"] == ["Sketch"], "commits: features %s" % app.measure()["features"])
+    kept = committed_state(app)
+    why = case.check(before, kept)
+    need(not why, "commits: after leaving the sketch, %s" % why)
+    done.append("commits")
+
+    app.call("undo")
+    need(not app.measure()["features"], "undo: the sketch is still there (%s)" % app.measure()["features"])
+    app.call("redo")
+    need(committed_state(app) == kept, "undo: redo does not give the sketch back")
+    done.append("undo")
+
+    path = "/tmp/proof-%d.3mf" % os.getpid()
+    app.call("save", path=path)
+    app.new()
+    app.call("open", path=path, discard=True)
+    for _ in range(40):
+        time.sleep(0.5)
+        if app.measure()["features"]:
+            break
+    need(committed_state(app) == kept, "reload: the reopened sketch differs")
+    done.append("reload")
+    return done
+
+
 def prove(app, case, w1=60, w2=90):
+    if getattr(case, "SKETCH", False):
+        app.observe = None
+        return prove_sketch(app, case)
     done = []
     edit = getattr(case, "EDIT", True)
     app.observe = getattr(case, "observe", None)

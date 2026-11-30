@@ -12,6 +12,9 @@ Every Design tool is used the way a user uses it, then checked:
 
 `follows` is the rule that matters most: **a feature never owns a copy of the lines it came from, it refers to them.**
 
+Tools used inside a sketch (`SKETCH = True` in the case) have their own contract: **acts** (the entities or constraints
+change the way the case's `check` says), **commits** (leaving the sketch keeps exactly that), **undo**, **reload**.
+
 ## Run
 
     scripts/CAD/proof/gate.sh build/src/Release/orca-slicer
