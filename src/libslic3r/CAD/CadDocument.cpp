@@ -1500,6 +1500,41 @@ double shape_volume(const TopoDS_Shape& s)
     return std::abs(g.Mass());
 }
 
+constexpr double kWasherHole = 6.4;
+
+// Tie-rod frame: u along the rod from the end the face was picked on, v across, w up.
+struct TieRodFrame { gp_Trsf to_local; double u0, u1, vc, w0, w1; };
+
+TieRodFrame tie_rod_frame(const CadFeature& f, const TopoDS_Shape& body)
+{
+    if (body.IsNull()) throw std::runtime_error(_u8L("tie rod needs a body"));
+    if (std::abs(f.plane.normal.z()) > 1e-3)
+        throw std::runtime_error(_u8L("tie rod: pick an upright end face; the rod runs level with the bed"));
+    const Vec3d in = -Vec3d(f.plane.normal.x(), f.plane.normal.y(), 0).normalized();
+    TieRodFrame r;
+    r.to_local.SetTransformation(gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(in.x(), in.y(), 0)));
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(BRepBuilderAPI_Transform(body, r.to_local, true).Shape(), box, false, false);
+    double v0, v1;
+    box.Get(r.u0, v0, r.w0, r.u1, v1, r.w1);
+    r.vc = 0.5 * (v0 + v1) + f.tr_offset;
+    return r;
+}
+
+// A prism along u, from ua to ub, of a closed profile drawn at ua.
+TopoDS_Shape u_prism(double ua, double ub, const TopoDS_Wire& wire)
+{
+    return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(wire, true).Face(), gp_Vec(ub - ua, 0, 0)).Shape();
+}
+
+TopoDS_Wire vw_polygon(double u, double vc, std::initializer_list<std::pair<double, double>> pts)
+{
+    BRepBuilderAPI_MakePolygon p;
+    for (const auto& [v, w] : pts) p.Add(gp_Pnt(u, vc + v, w));
+    p.Close();
+    return p.Wire();
+}
+
 int shell_count(const TopoDS_Shape& s)
 {
     int n = 0;
@@ -1517,7 +1552,8 @@ CadDocument::TieRodLayout CadDocument::tie_rod_layout(const CadFeature& f, doubl
     l.pocket_width  = kWasherD + 2.0 * f.tr_xy;
     l.channel_len   = span - 2.0 * (f.tr_end_wall + l.pocket_len);
     l.channel_width = kRodD + 2.0 * f.tr_xy;
-    l.rod_len       = l.channel_len + 2.0 * (kWasherT + kNutT);
+    l.rod_len       = span - 2.0 * (f.tr_end_wall + f.tr_xy);
+    l.nut_gap       = l.rod_len - 2.0 * (kWasherT + kNutT);
     l.axis_h        = f.tr_floor + 0.5 * kWasherD;
     l.top_h         = f.tr_floor + kWasherD + f.tr_z;
     if (l.channel_len < kMinChannel - 1e-9)
@@ -1529,68 +1565,52 @@ CadDocument::TieRodLayout CadDocument::tie_rod_layout(const CadFeature& f, doubl
 
 TopoDS_Shape CadDocument::tie_rod_void(const CadFeature& f, const TopoDS_Shape& body, double& span)
 {
-    if (body.IsNull()) throw std::runtime_error(_u8L("tie rod needs a body"));
-    if (std::abs(f.plane.normal.z()) > 1e-3)
-        throw std::runtime_error(_u8L("tie rod: pick an upright end face; the rod runs level with the bed"));
-    // Local frame: u along the rod from the picked end, v across, w up.
-    const Vec3d in = -Vec3d(f.plane.normal.x(), f.plane.normal.y(), 0).normalized();
-    gp_Trsf to_local;
-    to_local.SetTransformation(gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(in.x(), in.y(), 0)));
-    Bnd_Box box;
-    BRepBndLib::AddOptimal(BRepBuilderAPI_Transform(body, to_local, true).Shape(), box, false, false);
-    double u0, v0, w0, u1, v1, w1;
-    box.Get(u0, v0, w0, u1, v1, w1);
-    span = u1 - u0;
+    const TieRodFrame fr = tie_rod_frame(f, body);
+    span = fr.u1 - fr.u0;
     const TieRodLayout l = tie_rod_layout(f, span);
-    if (w1 - w0 < l.top_h + kMinCover - 1e-6)
+    if (fr.w1 - fr.w0 < l.top_h + kMinCover - 1e-6)
         throw std::runtime_error(format(_u8L("tie rod: the part is %1% mm tall; the sealed pockets need at least %2% mm"),
-                                        float_to_string_decimal_point(w1 - w0, 1), float_to_string_decimal_point(l.top_h + kMinCover, 1)));
+                                        float_to_string_decimal_point(fr.w1 - fr.w0, 1), float_to_string_decimal_point(l.top_h + kMinCover, 1)));
 
-    const double vc = 0.5 * (v0 + v1) + f.tr_offset, a = w0 + l.axis_h, top = w0 + l.top_h, bottom = w0 + f.tr_floor;
-    // A prism along u of a closed profile given in (v, w).
-    auto prism = [](double ua, double ub, const TopoDS_Wire& wire) {
-        return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(wire, true).Face(), gp_Vec(ub - ua, 0, 0)).Shape();
+    const double vc = fr.vc, a = fr.w0 + l.axis_h, top = fr.w0 + l.top_h, bottom = fr.w0 + f.tr_floor;
+    auto rect = [vc](double u, double half, double lo, double hi) {
+        return vw_polygon(u, vc, { { -half, lo }, { half, lo }, { half, hi }, { -half, hi } });
     };
-    auto polygon = [vc](double u, std::initializer_list<std::pair<double, double>> pts) {
-        BRepBuilderAPI_MakePolygon p;
-        for (const auto& [v, w] : pts) p.Add(gp_Pnt(u, vc + v, w));
-        p.Close();
-        return p.Wire();
-    };
-    auto rect = [&](double u, double half, double lo, double hi) { return polygon(u, { { -half, lo }, { half, lo }, { half, hi }, { -half, hi } }); };
-
     const double nut_h = 0.5 * kNutAf + f.tr_xy, nut_r = 2.0 * nut_h / std::sqrt(3.0);
-    const double nut_len = kNutT + f.tr_xy, wide = 0.5 * l.pocket_width, r = 0.5 * l.channel_width;
+    const double washer_len = kWasherT + 2.0 * f.tr_xy, wide = 0.5 * l.pocket_width, r = 0.5 * l.channel_width;
 
     std::vector<TopoDS_Shape> parts;
     for (const bool far_end : { false, true }) {
         // [a, b] measured from this end of the part
-        auto range = [&](double from, double to) { return far_end ? std::make_pair(u1 - to, u1 - from) : std::make_pair(u0 + from, u0 + to); };
-        const double s = f.tr_end_wall, seat = s + f.tr_relief;
-        if (f.tr_relief > 1e-6) {
-            const auto [ua, ub] = range(s, seat);
-            parts.push_back(prism(ua, ub, rect(ua, wide, bottom, top)));
+        auto range = [&](double from, double to) { return far_end ? std::make_pair(fr.u1 - to, fr.u1 - from) : std::make_pair(fr.u0 + from, fr.u0 + to); };
+        const double wall = f.tr_end_wall, nut = wall + washer_len, relief = nut + kNutT;
+        {   // washer slot, against the end wall
+            const auto [ua, ub] = range(wall, nut);
+            parts.push_back(u_prism(ua, ub, rect(ua, wide, bottom, top)));
         }
         {   // Nut seat: the lower half of the hexagon (flats upright, so the nut cannot turn), open upwards to drop it in.
-            const auto [ua, ub] = range(seat, seat + nut_len);
-            parts.push_back(prism(ua, ub, polygon(ua, { { -nut_h, a - 0.5 * nut_r }, { 0.0, a - nut_r }, { nut_h, a - 0.5 * nut_r },
-                                                        { nut_h, top }, { -nut_h, top } })));
+            const auto [ua, ub] = range(nut, relief);
+            parts.push_back(u_prism(ua, ub, vw_polygon(ua, vc, { { -nut_h, a - 0.5 * nut_r }, { 0.0, a - nut_r }, { nut_h, a - 0.5 * nut_r },
+                                                                { nut_h, top }, { -nut_h, top } })));
         }
-        const auto [ua, ub] = range(seat + nut_len, s + l.pocket_len);
-        parts.push_back(prism(ua, ub, rect(ua, wide, bottom, top)));
+        if (f.tr_relief > 1e-6) {
+            const auto [ua, ub] = range(relief, relief + f.tr_relief);
+            parts.push_back(u_prism(ua, ub, rect(ua, wide, bottom, top)));
+        }
     }
-    {   // Channel, run 0.5 mm into both washer pockets so the union has no coplanar contact to leave a skin.
-        const double ua = u0 + f.tr_end_wall + l.pocket_len - 0.5, ub = u1 - f.tr_end_wall - l.pocket_len + 0.5;
+    {   // Channel: a slot open up to the pocket roof (the assembled bar is lowered into it), run 0.5 mm into both pockets
+        // so the union has no coplanar contact to leave a skin.
+        const double ua = fr.u0 + f.tr_end_wall + l.pocket_len - 0.5, ub = fr.u1 - f.tr_end_wall - l.pocket_len + 0.5;
         if (f.tr_shape == 1) {
-            parts.push_back(prism(ua, ub, rect(ua, r, a - r, a + r)));
-        } else {   // teardrop: round below, two 45 degree sides meeting above, so the roof prints without sagging
-            const double k = r / std::sqrt(2.0);
-            const gp_Pnt right(ua, vc + k, a + k), low(ua, vc, a - r), left(ua, vc - k, a + k), apex(ua, vc, a + r * std::sqrt(2.0));
+            parts.push_back(u_prism(ua, ub, rect(ua, r, a - r, top)));
+        } else {   // round bottom
+            const gp_Pnt right(ua, vc + r, a), low(ua, vc, a - r), left(ua, vc - r, a), tl(ua, vc - r, top), tr(ua, vc + r, top);
             BRepBuilderAPI_MakeWire wire;
             wire.Add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(right, low, left).Value()).Edge());
-            wire.Add(BRepBuilderAPI_MakeEdge(left, apex).Edge());
-            wire.Add(BRepBuilderAPI_MakeEdge(apex, right).Edge());
-            parts.push_back(prism(ua, ub, wire.Wire()));
+            wire.Add(BRepBuilderAPI_MakeEdge(left, tl).Edge());
+            wire.Add(BRepBuilderAPI_MakeEdge(tl, tr).Edge());
+            wire.Add(BRepBuilderAPI_MakeEdge(tr, right).Edge());
+            parts.push_back(u_prism(ua, ub, wire.Wire()));
         }
     }
 
@@ -1604,7 +1624,43 @@ TopoDS_Shape CadDocument::tie_rod_void(const CadFeature& f, const TopoDS_Shape& 
     if (!fuse.IsDone()) throw std::runtime_error(_u8L("tie rod: could not build the pockets"));
     ShapeUpgrade_UnifySameDomain unify(fuse.Shape(), true, true, false);
     unify.Build();
-    return BRepBuilderAPI_Transform(unify.Shape(), to_local.Inverted(), true).Shape();
+    return BRepBuilderAPI_Transform(unify.Shape(), fr.to_local.Inverted(), true).Shape();
+}
+
+TopoDS_Shape CadDocument::tie_rod_hardware(const CadFeature& f, const TopoDS_Shape& body)
+{
+    const TieRodFrame fr = tie_rod_frame(f, body);
+    const TieRodLayout l = tie_rod_layout(f, fr.u1 - fr.u0);
+    const double a = fr.w0 + l.axis_h, start = fr.u0 + f.tr_end_wall + f.tr_xy, end = start + l.rod_len;
+    auto cylinder = [&](double u, double d, double len) {
+        return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(u, fr.vc, a), gp_Dir(1, 0, 0)), 0.5 * d, len).Shape();
+    };
+    const double h = 0.5 * kNutAf, R = 2.0 * h / std::sqrt(3.0);
+
+    BRep_Builder builder;
+    TopoDS_Compound all;
+    builder.MakeCompound(all);
+    builder.Add(all, cylinder(start, kRodD, l.rod_len));
+    for (const double washer : { start, end - kWasherT }) {
+        const double nut = washer == start ? start + kWasherT : end - kWasherT - kNutT;
+        builder.Add(all, BRepAlgoAPI_Cut(cylinder(washer, kWasherD, kWasherT), cylinder(washer, kWasherHole, kWasherT)).Shape());
+        const TopoDS_Shape hex = u_prism(nut, nut + kNutT, vw_polygon(nut, fr.vc, { { 0.0, a + R }, { h, a + 0.5 * R }, { h, a - 0.5 * R },
+                                                                                   { 0.0, a - R }, { -h, a - 0.5 * R }, { -h, a + 0.5 * R } }));
+        builder.Add(all, BRepAlgoAPI_Cut(hex, cylinder(nut, kRodD, kNutT)).Shape());
+    }
+    return BRepBuilderAPI_Transform(all, fr.to_local.Inverted(), true).Shape();
+}
+
+TopoDS_Shape CadDocument::tie_rod_pause_view(const CadFeature& f, const TopoDS_Shape& cut_body)
+{
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(cut_body, box, false, false);
+    double x0, y0, z0, x1, y1, z1;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    const double roof = z0 + f.tr_floor + kWasherD + f.tr_z;
+    BRepAlgoAPI_Cut open(cut_body, BRepPrimAPI_MakeBox(gp_Pnt(x0 - 1, y0 - 1, roof), gp_Pnt(x1 + 1, y1 + 1, z1 + 1)).Shape());
+    if (!open.IsDone()) throw std::runtime_error(_u8L("tie rod: could not show the pause"));
+    return open.Shape();
 }
 
 int CadDocument::add_tie_rod(int body, int face, const CadFeature& params, const std::string& name)

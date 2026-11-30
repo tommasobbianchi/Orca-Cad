@@ -12014,7 +12014,8 @@ TEST_CASE("tie rod: dimensions follow the span", "[CadDocument][tierod]")
         CHECK(l.pocket_width == Approx(18.5));
         CHECK(l.channel_width == Approx(6.5));
         CHECK(l.channel_len == Approx(channel));
-        CHECK(l.rod_len == Approx(channel + 13.2));
+        CHECK(l.rod_len == Approx(span - 16.5));       // washer outer faces 0.25 inside each end wall
+        CHECK(l.nut_gap == Approx(span - 29.7));       // minus washer and nut at each end
         CHECK(l.axis_h == Approx(10.5));
         CHECK(l.top_h == Approx(19.7));
     }
@@ -12045,31 +12046,71 @@ TEST_CASE("tie rod: sealed pockets and channel at 100, 200 and 350 mm", "[CadDoc
                 auto at = [&](double u, double v, double w) { return bar.solid_at(far_end ? span - u : u, v, w); };
                 CHECK(at(7.9, 0, 10.5));        // 8 mm end wall
                 CHECK_FALSE(at(8.1, 0, 10.5));
-                // nut seat (u 8..13.25): 10.5 across the flats, flats upright
-                CHECK_FALSE(at(10, 5.2, 15));
-                CHECK(at(10, 5.3, 15));
-                CHECK(at(10, 5.2, 4.5));         // under the hex's sloping bottom
-                // washer slot (u 13.25..15.1): 18.5 wide, floor 1.5, roof 19.7
-                CHECK_FALSE(at(14, 9.2, 1.6));
-                CHECK(at(14, 9.3, 10.5));
-                CHECK(at(14, 0, 1.4));
-                CHECK_FALSE(at(14, 9.2, 19.6));
-                CHECK(at(14, 0, 19.8));
+                // washer slot (u 8..10.1) against the end wall: 18.5 wide, floor 1.5, roof 19.7
+                CHECK_FALSE(at(9, 9.2, 1.6));
+                CHECK(at(9, 9.3, 10.5));
+                CHECK(at(9, 0, 1.4));
+                CHECK_FALSE(at(9, 9.2, 19.6));
+                CHECK(at(9, 0, 19.8));
+                // nut seat (u 10.1..15.1): 10.5 across the flats, flats upright
+                CHECK_FALSE(at(12, 5.2, 15));
+                CHECK(at(12, 5.3, 15));
+                CHECK(at(12, 5.2, 4.5));         // under the hex's sloping bottom
                 CHECK(at(15.3, 5, 10.5));        // past the pocket only the channel is left
             }
             const double mid = 0.5 * span;
+            // a slot 6.5 wide, open up to the pocket roof
             CHECK_FALSE(bar.solid_at(mid, 3.2, 10.5));
             CHECK(bar.solid_at(mid, 3.3, 10.5));
+            CHECK_FALSE(bar.solid_at(mid, 3.2, 19.6));
+            CHECK(bar.solid_at(mid, 0, 19.8));
             CHECK_FALSE(bar.solid_at(mid, 0, 7.3));
             CHECK(bar.solid_at(mid, 0, 7.2));
-            if (shape == 0) {   // teardrop: pointed roof
-                CHECK_FALSE(bar.solid_at(mid, 0, 14.9));
-                CHECK(bar.solid_at(mid, 0, 15.2));
-                CHECK(bar.solid_at(mid, 3.0, 13.5));
-            } else {
-                CHECK_FALSE(bar.solid_at(mid, 3.0, 13.6));
-                CHECK(bar.solid_at(mid, 0, 13.9));
+            if (shape == 0)
+                CHECK(bar.solid_at(mid, 3.0, 7.9));
+            else
+                CHECK_FALSE(bar.solid_at(mid, 3.0, 7.3));
+        }
+    }
+}
+
+// The one that matters: the bar assembled on the bench goes straight down into the paused print.
+TEST_CASE("tie rod: the assembled bar drops in at the pause", "[CadDocument][tierod]")
+{
+    auto volume = [](const TopoDS_Shape& s) {
+        GProp_GProps g;
+        BRepGProp::VolumeProperties(s, g);
+        return std::abs(g.Mass());
+    };
+    for (const int shape : { 0, 1 }) {
+        for (const double relief : { 0.0, 4.0 }) {
+            CAPTURE(shape, relief);
+            Bar        bar(200.0);
+            CadFeature p;
+            p.tr_shape  = shape;
+            p.tr_relief = relief;
+            bar.doc.add_tie_rod(0, bar.face_towards(Vec3d(-1, 0, 0)), p, "Tie rod");
+            REQUIRE(bar.doc.recompute());
+            const CadFeature&  f = bar.doc.features.back();
+            const TopoDS_Shape printed =   // what exists when the print pauses
+                BRepAlgoAPI_Common(bar.doc.bodies[0].shape, BRepPrimAPI_MakeBox(gp_Pnt(-150, -50, 0), gp_Pnt(150, 50, 19.7)).Shape()).Shape();
+            const TopoDS_Shape hardware = CadDocument::tie_rod_hardware(f, bar.doc.bodies[0].shape);
+            Bnd_Box            b;
+            BRepBndLib::AddOptimal(hardware, b, false, false);
+            double x0, y0, z0, x1, y1, z1;
+            b.Get(x0, y0, z0, x1, y1, z1);
+            CHECK(x1 - x0 == Catch::Approx(183.5));
+            CHECK(x0 == Catch::Approx(-100 + 8.25));
+            CHECK(z0 >= 1.5 - 1e-6);
+            CHECK(z1 <= 19.7 - 0.2 + 1e-6);   // below the pause, so the nozzle clears it
+            for (double dz = 0.0; dz <= 20.0; dz += 1.0) {
+                gp_Trsf up;
+                up.SetTranslation(gp_Vec(0, 0, dz));
+                CAPTURE(dz);
+                const TopoDS_Shape moved = BRepBuilderAPI_Transform(hardware, up, true).Shape();
+                CHECK(volume(BRepAlgoAPI_Common(printed, moved).Shape()) < 1e-3);
             }
+            CHECK(BRepCheck_Analyzer(CadDocument::tie_rod_pause_view(f, bar.doc.bodies[0].shape)).IsValid());
         }
     }
 }

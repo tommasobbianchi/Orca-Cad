@@ -168,16 +168,17 @@ struct CadFeature {
     bool        hole_teardrop{false};      // horizontal bore: pointed (45 deg) top so it prints without support; ignored when the axis is near-vertical
     std::string hole_standard;             // provenance only, e.g. "M6" / "1/4-20"; not used by geometry
 
-    // Anti-warp tie rod (CadFeatureType::TieRod): M6 rod + DIN 9021 washer + DIN 934 nut in a sealed void, filled at a
-    // print pause. attach_body / attach_face is the end face the rod enters from; plane.normal is its outward direction.
-    // Span, centre line and floor come from the body, so they follow it.
+    // Anti-warp tie rod (CadFeatureType::TieRod): an M6 rod with a nut and then a DIN 9021 washer at each end, assembled
+    // before the print and dropped into an open-topped cavity during one short pause. Washers bear on the end walls, so a
+    // shrinking part loads the rod through them. attach_body / attach_face is the end face the feature was started from;
+    // plane.normal is its outward direction. Span, centre line and floor come from the body, so they follow it.
     double      tr_floor{1.5};             // solid under the pockets, from the body's lowest point
     double      tr_end_wall{8.0};          // solid cap outside each pocket
     double      tr_xy{0.25};               // clearance per side (and on each hardware length)
     double      tr_z{0.20};                // clearance above the washer
     double      tr_relief{0.0};            // extra pocket length between end wall and nut
     double      tr_offset{0.0};            // rod axis sideways from the middle of the part
-    int         tr_shape{0};               // channel: 0 = teardrop, 1 = square
+    int         tr_shape{0};               // channel bottom: 0 = round, 1 = square
 
     // Thread params (helical thread about the plane normal at a positioned point)
     double      thread_radius{5};          // MAJOR (nominal) radius when thread_major_nominal,
@@ -721,13 +722,18 @@ public:
     struct TieRodLayout {
         double pocket_len;    // along the rod, each end
         double pocket_width;  // washer + 2 x clearance
-        double channel_len;   // between the two washer faces
+        double channel_len;   // between the two pockets
         double channel_width;
-        double rod_len;       // rod to cut: flush with the outer face of both nuts
+        double rod_len;       // rod to cut: its ends flush with the outer face of both washers
+        double nut_gap;       // between the inner faces of the two nuts: what to set on the assembly
         double axis_h;        // rod axis above the part's lowest point
         double top_h;         // pocket roof: pause the print here
     };
     static TieRodLayout tie_rod_layout(const CadFeature& f, double span);
+    // The assembled rod, nuts and washers where they sit in `body`, in model coordinates.
+    static TopoDS_Shape tie_rod_hardware(const CadFeature& f, const TopoDS_Shape& body);
+    // The part as printed when it pauses: `cut_body` (the feature applied) up to the pocket roof.
+    static TopoDS_Shape tie_rod_pause_view(const CadFeature& f, const TopoDS_Shape& cut_body);
     // The void (both pockets and the channel, one solid) that `f` cuts into `body`, in model coordinates.
     static TopoDS_Shape tie_rod_void(const CadFeature& f, const TopoDS_Shape& body, double& span);
     // Point `f` at `face` of body number `body`. False (f untouched) unless that is a flat face.

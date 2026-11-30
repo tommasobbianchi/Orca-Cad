@@ -538,6 +538,8 @@ void DesignCanvas::reload()
                 else if (m_xray_focus >= 0 && b != m_xray_focus) c.a(0.25f);
                 v->set_color(c);
             }
+        } else if (obj_idx == 2) {   // preview hardware
+            v->set_color(ColorRGBA(1.0f, 0.55f, 0.10f, 1.0f));
         } else if (obj_idx == 1) {
             // The ghost is the whole resulting model, normally drawn as a faint blue overlay on
             // the visible bodies. Every face the feature leaves alone is in both, at the same
@@ -545,7 +547,7 @@ void DesignCanvas::reload()
             // of the two copies z-fighting, and the ghost shows only where the result reaches past
             // the bodies. In preview-only mode it IS the result (base bodies hidden), so render it
             // opaque so it reads as a finished solid rather than a see-through hint.
-            v->set_color(m_body_hidden ? ColorRGBA(0.40f, 0.82f, 1.0f, 1.0f) : ghost);
+            v->set_color(m_body_hidden ? ColorRGBA(0.40f, 0.82f, 1.0f, m_model.objects.size() > 2 ? 0.30f : 1.0f) : ghost);
             v->depth_bias = true;
         }
     }
@@ -585,9 +587,9 @@ void DesignCanvas::clear_mesh()
 
 void DesignCanvas::set_preview_mesh(const TriangleMesh& mesh)
 {
-    // Remove existing ghost (object 1) if present
-    if (m_model.objects.size() > 1)
-        m_model.delete_object((size_t)1);
+    // Remove existing ghost (object 1) and its hardware (object 2) if present
+    while (m_model.objects.size() > 1)
+        m_model.delete_object(m_model.objects.size() - 1);
 
     auto* obj = m_model.add_object();
     obj->add_volume(mesh);
@@ -596,10 +598,20 @@ void DesignCanvas::set_preview_mesh(const TriangleMesh& mesh)
     reload();
 }
 
+void DesignCanvas::set_preview_hardware(const TriangleMesh& mesh)
+{
+    if (m_model.objects.size() != 2 || mesh.empty()) return;
+    auto* obj = m_model.add_object();
+    obj->add_volume(mesh);
+    obj->add_instance();
+    reload();
+}
+
 void DesignCanvas::clear_preview()
 {
     if (m_model.objects.size() > 1) {
-        m_model.delete_object((size_t)1);
+        while (m_model.objects.size() > 1)
+            m_model.delete_object(m_model.objects.size() - 1);
         reload();
     }
 }

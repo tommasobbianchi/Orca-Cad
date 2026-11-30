@@ -271,6 +271,10 @@ private:
     void on_add_rib();
     void on_add_tie_rod();
     void tie_rod_sync();   // the card's end face and the numbers that follow from it
+    // The ghost while the card is open: the part as it is at the print pause, with the bar dropped in.
+    bool tie_rod_ghost(const CadFeature& cand, TriangleMesh& mesh, TriangleMesh& hardware, std::string& err);
+    // On commit: one print pause per tie-rod height on the current plate (replacing the ones put there before).
+    void tie_rod_set_pauses();
     // Sheet metal: ONE card with a mode (rule / base flange / edge flange / contour flange / hem / unfold / refold).
     void on_add_sheet();
     void open_sheet(int mode);              // the ribbon verbs: preset the mode, check the document, open the card
@@ -577,6 +581,7 @@ private:
     CardText*    m_tie_face{nullptr};
     CardText*    m_tie_span{nullptr};
     CardText*    m_tie_cut{nullptr};
+    CardText*    m_tie_gap{nullptr};
     CardText*    m_tie_pause{nullptr};
     NumField*    m_tie_floor{nullptr};
     NumField*    m_tie_wall{nullptr};

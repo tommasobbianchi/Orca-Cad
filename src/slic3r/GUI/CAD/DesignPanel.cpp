@@ -120,6 +120,7 @@
 #include "libslic3r/CAD/SketchImport.hpp"    // text_to_regions / svg_to_regions
 #include "libslic3r/CAD/ThreadStandards.hpp" // ISO metric / Unified imperial thread tables
 #include "libslic3r/Model.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
@@ -2708,18 +2709,23 @@ DesignPanel::DesignPanel(wxWindow* parent)
         m_tie_relief = spin(_L("Tool relief"), d.tr_relief, 0.0, 100.0);
         m_tie_offset = spin(_L("Sideways offset"), d.tr_offset, -1000.0, 1000.0);
         m_tie_shape  = c->make_combo();
-        m_tie_shape->Append(_L("Teardrop"));
+        m_tie_shape->Append(_L("Round"));
         m_tie_shape->Append(_L("Square"));
         m_tie_shape->SetSelection(d.tr_shape);
         m_tie_shape->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { refresh_preview(); });
-        c->row(_L("Channel"), m_tie_shape);
+        c->row(_L("Channel bottom"), m_tie_shape);
         m_tie_span = c->make_text(wxString::FromUTF8("-"));
         c->row(_L("Span"), m_tie_span);
         m_tie_cut = c->make_text(wxString::FromUTF8("-"));
         c->row(_L("Cut rod to"), m_tie_cut);
+        m_tie_gap = c->make_text(wxString::FromUTF8("-"));
+        c->row(_L("Between nuts"), m_tie_gap);
         m_tie_pause = c->make_text(wxString::FromUTF8("-"));
-        c->row(_L("Pause print at"), m_tie_pause);
-        c->note(_L("M6 rod with a wide washer (DIN 9021) and a nut at each end, sealed inside the part. Pause the print at the height shown, drop them in, resume."));
+        c->row(_L("Print pause at"), m_tie_pause);
+        c->note(_L("BEFORE PRINTING, assemble the bar: M6 rod, 2 nuts, 2 wide washers (DIN 9021)."));
+        c->note(_L("washer-nut ===== rod ===== nut-washer"));
+        c->note(_L("1. Cut the rod to the length above.\n2. Each end: nut first, then washer, flush with the rod end.\n3. Set the distance between the nuts.\n4. Turn both nuts so one corner points down.\n5. Leave it in the printer to warm up."));
+        c->note(_L("AT THE PAUSE (added on commit): lower the bar in as shown, washers against the end walls, and resume."));
     }
 
     // --- Sheet metal (rule, base flange, edge flange, contour flange, hem, unfold, refold) ---
@@ -6291,7 +6297,7 @@ void DesignPanel::tie_rod_sync()
 {
     const CadFeature f = build_candidate(Tool::TieRod);
     m_tie_face->SetLabel(f.attach_face >= 0 ? wxString::Format(_L("Face %d"), f.attach_face) : _L("(pick an end face)"));
-    wxString span_text = "-", cut_text = "-", pause_text = "-";
+    wxString span_text = "-", cut_text = "-", gap_text = "-", pause_text = "-";
     if (f.attach_face >= 0 && f.target_body >= 0 && f.target_body < int(m_doc.bodies.size())) {
         try {
             double span = 0;
@@ -6299,6 +6305,7 @@ void DesignPanel::tie_rod_sync()
             const auto l = CadDocument::tie_rod_layout(f, span);
             span_text  = wxString::Format(_L("%.1f mm"), span);
             cut_text   = wxString::Format(_L("%.1f mm"), l.rod_len);
+            gap_text   = wxString::Format(_L("%.1f mm"), l.nut_gap);
             pause_text = wxString::Format(_L("Z %.1f mm"), l.top_h);
         } catch (const std::exception&) {
             // the preview says what is wrong
@@ -6306,7 +6313,77 @@ void DesignPanel::tie_rod_sync()
     }
     m_tie_span->SetLabel(span_text);
     m_tie_cut->SetLabel(cut_text);
+    m_tie_gap->SetLabel(gap_text);
     m_tie_pause->SetLabel(pause_text);
+}
+
+bool DesignPanel::tie_rod_ghost(const CadFeature& cand, TriangleMesh& mesh, TriangleMesh& hardware, std::string& err)
+{
+    try {
+        CadDocument tmp = m_doc;
+        const bool editing = m_edit_index >= 0;
+        if (editing ? !tmp.replace_feature(m_edit_index, cand)
+                    : (tmp.add_tie_rod(cand.attach_body, cand.attach_face, cand, "Tie rod"), !tmp.recompute())) {
+            err = tmp.error;
+            return false;
+        }
+        const size_t b = size_t(cand.target_body);
+        if (b >= tmp.bodies.size() || b >= tmp.display_body_meshes.size()) {
+            err = "tie rod needs a body";
+            return false;
+        }
+        std::vector<TriangleMesh> meshes = tmp.display_body_meshes;
+        meshes[b] = SketchEngine::tessellate(CadDocument::tie_rod_pause_view(cand, tmp.bodies[b].shape));
+        mesh = ghost_from_bodies(meshes);
+        std::vector<TriangleMesh> parts(meshes.size());   // the same body's slot, so a moved body carries the bar with it
+        parts[b] = SketchEngine::tessellate(CadDocument::tie_rod_hardware(cand, tmp.bodies[b].shape));
+        hardware = ghost_from_bodies(parts);
+        return true;
+    } catch (const std::exception& e) {
+        err = e.what();
+        return false;
+    }
+}
+
+void DesignPanel::tie_rod_set_pauses()
+{
+    // Marks the pauses as ours: it is also the message the printer shows.
+    const std::string message = "Drop in the tie rod assembly";
+    const double half_layer = 0.5 * wxGetApp().preset_bundle->prints.get_edited_preset().config.opt_float("layer_height");
+
+    std::vector<double> heights;
+    for (const CadFeature& f : m_doc.features) {
+        const int b = f.target_body;
+        if (f.type != CadFeatureType::TieRod || !f.enabled || b < 0 || b >= int(m_doc.bodies.size())) continue;
+        if (b < int(m_body_visible.size()) && !m_body_visible[b]) continue;
+        double base = 0.0;   // height of this body's bottom above the bottom of the object it ships in
+        if (m_disp_body_meshes.size() > 1 && m_commit_mode == CommitMode::Assembly) {
+            double lowest = m_disp_body_meshes[b].bounding_box().min.z();
+            for (size_t o = 0; o < m_disp_body_meshes.size(); ++o)
+                if ((o >= m_body_visible.size() || m_body_visible[o]) && !m_disp_body_meshes[o].its.indices.empty())
+                    lowest = std::min(lowest, m_disp_body_meshes[o].bounding_box().min.z());
+            base = m_disp_body_meshes[b].bounding_box().min.z() - lowest;
+        }
+        // The slicer pauses before the highest layer whose middle is below this: the first one that would roof the pockets.
+        const double z = base + f.tr_floor + 18.0 + f.tr_z + half_layer;
+        if (std::none_of(heights.begin(), heights.end(), [z](double h) { return std::abs(h - z) < 1e-3; }))
+            heights.push_back(z);
+    }
+
+    Model& model = wxGetApp().plater()->model();
+    CustomGCode::Info& info = model.plates_custom_gcodes[model.curr_plate_index];
+    const size_t before = info.gcodes.size();
+    info.gcodes.erase(std::remove_if(info.gcodes.begin(), info.gcodes.end(),
+                                     [&](const CustomGCode::Item& i) { return i.type == CustomGCode::PausePrint && i.extra == message; }),
+                      info.gcodes.end());
+    if (heights.empty() && info.gcodes.size() == before) return;
+    if (info.gcodes.empty()) info.mode = CustomGCode::Mode::SingleExtruder;
+    for (const double z : heights)
+        info.gcodes.push_back(CustomGCode::Item{ z, CustomGCode::PausePrint, 1, "", message });
+    std::sort(info.gcodes.begin(), info.gcodes.end());
+    wxGetApp().plater()->update();
+    if (!heights.empty())
+        set_status(StatusKind::Ok, wxString::Format(_L("Print pause for the tie rod added to the plate at Z %.1f mm"), heights.front() - half_layer));
 }
 
 void DesignPanel::on_add_tie_rod()
@@ -11481,6 +11558,7 @@ void DesignPanel::on_commit(bool to_prepare, bool ask)
     // saved 3MF reopens with the full feature tree, not just the baked solid. An empty
     // doc clears it, keeping non-CAD projects clean.
     sync_recipe_to_model();
+    tie_rod_set_pauses();
 
     if (to_prepare && wxGetApp().mainframe != nullptr)
         wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
@@ -13692,7 +13770,11 @@ void DesignPanel::refresh_preview()
     auto ghost_from = [this](const std::vector<TriangleMesh>& pbm) { return ghost_from_bodies(pbm); };
 
     const bool editing_single = (m_edit_index >= 0);
-    if (editing_single) {
+    const bool tie_pause = m_active == Tool::TieRod && cand.attach_face >= 0;
+    TriangleMesh hardware;
+    if (tie_pause) {
+        ok = tie_rod_ghost(cand, mesh, hardware, err);
+    } else if (editing_single) {
         // Edit-mode preview: stacking the candidate on top of the live body would
         // re-apply the feature being edited (fillet-on-fillet) — wrong, and a
         // source of OCCT failures. Instead evaluate the *replace* on a throwaway
@@ -13708,7 +13790,8 @@ void DesignPanel::refresh_preview()
 
     if (ok) {
         m_viewport->set_preview_mesh(mesh);
-        set_status(StatusKind::Ok, wxString::Format(_L("Preview — %zu triangles"), mesh.its.indices.size()));
+        set_status(StatusKind::Ok, tie_pause ? _L("Shown as at the print pause: this is where the assembled bar goes")
+                                             : wxString::Format(_L("Preview — %zu triangles"), mesh.its.indices.size()));
     } else {
         m_viewport->clear_preview();
         set_status(StatusKind::Error, wxString::Format(_L("Invalid: %s"), kernel_error_text(err)));
@@ -13723,6 +13806,8 @@ void DesignPanel::refresh_preview()
     // would hide it entirely. Before a valid pick the body stays visible so it can be picked.
     m_viewport->set_body_hidden((m_active == Tool::Dressup || m_active == Tool::Draft ||
                                  m_active == Tool::Hole || m_active == Tool::TieRod) && ok);
+    if (ok && tie_pause)
+        m_viewport->set_preview_hardware(hardware);
     m_status->Refresh();
 
     // Refresh the in-canvas Extrude depth arrow (self-gates: only while the Extrude card is open).

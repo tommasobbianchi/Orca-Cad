@@ -62,6 +62,9 @@ public:
     void clear_mesh();   // no bodies: drops their volumes and the tool's edge lines, pick and selection
 
     void set_preview_mesh(const TriangleMesh& mesh);
+    // Hardware that goes into the previewed part (a tie rod): drawn solid, the part ghost see-through around it.
+    // Call after set_preview_mesh, which (like clear_preview) removes it.
+    void set_preview_hardware(const TriangleMesh& mesh);
     void clear_preview();
 
     void fit_view();

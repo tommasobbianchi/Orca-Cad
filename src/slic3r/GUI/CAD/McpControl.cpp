@@ -524,7 +524,7 @@ json describe_tools_core()
                       json{{"name", "ent_b"},  {"type", "integer"}, {"description", "second entity index within the sketch"}},
                       json{{"name", "end_b"},  {"type", "integer"}, {"enum", json::array({0, 1})}, {"default", 0}, {"description", "0 = start/p0 side, 1 = end/p1 side"}},
                   })}},
-            json{{"name", "tie_rod"}, {"summary", "Anti-warp tie rod: M6 rod, DIN 9021 washer and M6 nut at each end in sealed pockets joined by a channel. Span = the body's length along the picked end face's normal (meant for 100..350 mm). The print must be paused at pause_height_mm to put the hardware in."},
+            json{{"name", "tie_rod"}, {"summary", "Anti-warp tie rod: an M6 rod with a nut and then a DIN 9021 washer at each end, assembled before printing and dropped into an open-topped cavity in one short pause at pause_height_mm (commit adds the pause to the plate). Washers bear on the end walls. Span = the body's length along the picked end face's normal (meant for 100..350 mm)."},
                   {"params", json::array({
                       json{{"name", "face"},         {"type", "integer"}, {"description", "face id of a flat upright end face"}},
                       json{{"name", "body"},         {"type", "integer"}, {"default", -1}, {"description", "body of that face; omit for the last body"}},
@@ -532,9 +532,9 @@ json describe_tools_core()
                       json{{"name", "end_wall"},     {"type", "number"}, {"unit", "mm"}, {"default", 8}},
                       json{{"name", "xy_clearance"}, {"type", "number"}, {"unit", "mm"}, {"default", 0.25}, {"min", 0}, {"max", 1}},
                       json{{"name", "z_clearance"},  {"type", "number"}, {"unit", "mm"}, {"default", 0.2}, {"min", 0}, {"max", 1}},
-                      json{{"name", "relief"},       {"type", "number"}, {"unit", "mm"}, {"default", 0}, {"description", "extra pocket length behind each nut"}},
+                      json{{"name", "relief"},       {"type", "number"}, {"unit", "mm"}, {"default", 0}, {"description", "extra pocket length on the channel side of each nut"}},
                       json{{"name", "offset"},       {"type", "number"}, {"unit", "mm"}, {"default", 0}, {"description", "rod axis sideways from the middle of the part"}},
-                      json{{"name", "channel"},      {"type", "string"}, {"enum", json::array({"teardrop", "square"})}, {"default", "teardrop"}},
+                      json{{"name", "channel"},      {"type", "string"}, {"enum", json::array({"round", "square"})}, {"default", "round"}, {"description", "bottom of the channel"}},
                   })}},
             json{{"name", "rib"}, {"summary", "Grow a thin rib wall (stiffener) from an open Line sketch entity, fused to a body."},
                   {"params", json::array({
@@ -6433,8 +6433,8 @@ json action_tie_rod(DesignPanel* panel, const json& params)
     f.tr_z        = params.value("z_clearance", f.tr_z);
     f.tr_relief   = params.value("relief", f.tr_relief);
     f.tr_offset   = params.value("offset", f.tr_offset);
-    const std::string channel = params.value("channel", std::string("teardrop"));
-    if (channel != "teardrop" && channel != "square") throw std::runtime_error("'channel' must be teardrop or square");
+    const std::string channel = params.value("channel", std::string("round"));
+    if (channel != "round" && channel != "square") throw std::runtime_error("'channel' must be round or square");
     f.tr_shape = channel == "square" ? 1 : 0;
     const TopoDS_Shape shape = doc.bodies[size_t(body)].shape;   // the part before the cut: the numbers come from it
     doc.checkpoint();
@@ -6454,7 +6454,8 @@ json action_tie_rod(DesignPanel* panel, const json& params)
         for (const auto& w : doc.feature_warnings)
             if (w.first == fi) warnings.push_back(w.second);
         panel->mcp_after_change();
-        return json{{"ok", true}, {"feature_index", fi}, {"span_mm", span}, {"channel_length_mm", l.channel_len}, {"rod_cut_length_mm", l.rod_len},
+        return json{{"ok", true}, {"feature_index", fi}, {"span_mm", span}, {"channel_length_mm", l.channel_len}, {"rod_cut_length_mm", l.rod_len}, {"between_nuts_mm", l.nut_gap},
+                    {"assembly", "each rod end: nut, then washer flush with the end; both nuts with a corner pointing down"},
                     {"pocket_length_mm", l.pocket_len}, {"pocket_width_mm", l.pocket_width}, {"rod_axis_height_mm", l.axis_h},
                     {"pause_height_mm", l.top_h}, {"warnings", warnings}};
     } catch (const std::exception& ex) {
