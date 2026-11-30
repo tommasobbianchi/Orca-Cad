@@ -26,7 +26,7 @@
 namespace Slic3r {
 
 enum class CadFeatureType { Sketch, Extrude, Fillet, Chamfer, Hole, Thread, Shell, Revolve, Sweep, Pattern, Plane, Loft, Draft, Import, Boolean, Cut, Mirror, Axis, CoordSys, Helix, Transform, Thicken, Project, DeleteFace, Rib, SurfaceExtrude, SurfaceRevolve, ThickenSurface, SurfaceOffset, SurfaceLoft, SurfaceFill, Mate, Sketch3D,
-                             SmRule, SmBase, SmEdgeFlange, SmContourFlange, SmHem, SmUnfold, SmRefold };
+                             SmRule, SmBase, SmEdgeFlange, SmContourFlange, SmHem, SmUnfold, SmRefold, TieRod };
 enum class SketchShape    { Rectangle, Circle };
 enum class PlaneType      { Offset, Angle, Midplane, Tangent, TwoEdges, Coincident };
 enum class AxisType       { TwoPoints, FaceNormal, CylinderCenterline, PlaneIntersection, AlongEdge };
@@ -167,6 +167,17 @@ struct CadFeature {
     double      hole_teardrop_flat{0};     // teardrop: width of a flat top (mm) instead of a sharp point; 0 = pointed. Clamped so the flat stays clear of the circle
     bool        hole_teardrop{false};      // horizontal bore: pointed (45 deg) top so it prints without support; ignored when the axis is near-vertical
     std::string hole_standard;             // provenance only, e.g. "M6" / "1/4-20"; not used by geometry
+
+    // Anti-warp tie rod (CadFeatureType::TieRod): M6 rod + DIN 9021 washer + DIN 934 nut in a sealed void, filled at a
+    // print pause. attach_body / attach_face is the end face the rod enters from; plane.normal is its outward direction.
+    // Span, centre line and floor come from the body, so they follow it.
+    double      tr_floor{1.5};             // solid under the pockets, from the body's lowest point
+    double      tr_end_wall{8.0};          // solid cap outside each pocket
+    double      tr_xy{0.25};               // clearance per side (and on each hardware length)
+    double      tr_z{0.20};                // clearance above the washer
+    double      tr_relief{0.0};            // extra pocket length between end wall and nut
+    double      tr_offset{0.0};            // rod axis sideways from the middle of the part
+    int         tr_shape{0};               // channel: 0 = teardrop, 1 = square
 
     // Thread params (helical thread about the plane normal at a positioned point)
     double      thread_radius{5};          // MAJOR (nominal) radius when thread_major_nominal,
@@ -705,6 +716,25 @@ public:
     static SketchPlane text_plane_on_face(const TopoDS_Face& face);
     // A hole's layer fields that equal the print profile follow it from then on; any other number stays the user's.
     void follow_print_profile(CadFeature& f) const;
+
+    // Tie-rod dimensions for a part `span` long along the rod. Throws (with the reason) when it cannot be built.
+    struct TieRodLayout {
+        double pocket_len;    // along the rod, each end
+        double pocket_width;  // washer + 2 x clearance
+        double channel_len;   // between the two washer faces
+        double channel_width;
+        double rod_len;       // rod to cut: flush with the outer face of both nuts
+        double axis_h;        // rod axis above the part's lowest point
+        double top_h;         // pocket roof: pause the print here
+    };
+    static TieRodLayout tie_rod_layout(const CadFeature& f, double span);
+    // The void (both pockets and the channel, one solid) that `f` cuts into `body`, in model coordinates.
+    static TopoDS_Shape tie_rod_void(const CadFeature& f, const TopoDS_Shape& body, double& span);
+    // Point `f` at `face` of body number `body`. False (f untouched) unless that is a flat face.
+    static bool tie_rod_on_face(CadFeature& f, const TopoDS_Shape& shape, int body, int face);
+    // `face` of `body` is the end the rod enters from; it must be upright. Returns the feature index; the caller
+    // checkpoints and recomputes.
+    int add_tie_rod(int body, int face, const CadFeature& params, const std::string& name);
     int add_nut_trap(const std::string& designation, double x, double y, double slot, const SketchPlane& plane,
                      int target_body, bool flip, bool bolt_hole, double bridge_layer_h);
     bool        rename_variable(const std::string& from, const std::string& to, std::string& err);

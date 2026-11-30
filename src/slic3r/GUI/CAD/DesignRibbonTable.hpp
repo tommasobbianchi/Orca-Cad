@@ -37,7 +37,7 @@ static const Place kPlace[] = {
     {"extrude", 0, L("Add material")}, {"revolve", 0, L("Add material")}, {"sweep", 0, L("Add material")}, {"loft", 0, L("Add material")},
     {"rib", 0, L("Rib / Thicken")}, {"thicken", 0, L("Rib / Thicken")},
     {"boolean", 0, L("Combine")}, {"bool_subtract", 0, L("Combine")}, {"bool_intersect", 0, L("Combine")},
-    {"hole", 0, L("Hole / Thread")}, {"thread", 0, L("Hole / Thread")},
+    {"hole", 0, L("Hole / Thread")}, {"tie_rod", 0, L("Hole / Thread")}, {"thread", 0, L("Hole / Thread")},
     {"cut", 0, L("Remove")}, {"split", 0, L("Remove")}, {"shell", 0, L("Remove")},
     {"fillet", 0, L("Dress-up")}, {"chamfer", 0, L("Dress-up")}, {"draft", 0, L("Dress-up")},
     {"pattern", 0, L("Repeat")}, {"pattern_circular", 0, L("Repeat")}, {"pat_curve", 0, L("Repeat")}, {"mirror", 0, L("Repeat")},

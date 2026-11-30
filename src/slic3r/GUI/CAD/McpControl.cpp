@@ -165,6 +165,7 @@ const char* feature_type_name(CadFeatureType t)
         case CadFeatureType::Project:  return "Project";
         case CadFeatureType::DeleteFace: return "DeleteFace";
         case CadFeatureType::Rib:        return "Rib";
+        case CadFeatureType::TieRod:     return "TieRod";
         case CadFeatureType::SurfaceExtrude: return "SurfaceExtrude";
         case CadFeatureType::SurfaceRevolve: return "SurfaceRevolve";
         case CadFeatureType::ThickenSurface: return "ThickenSurface";
@@ -522,6 +523,18 @@ json describe_tools_core()
                       json{{"name", "end_a"},  {"type", "integer"}, {"enum", json::array({0, 1})}, {"default", 1}, {"description", "0 = start/p0 side, 1 = end/p1 side"}},
                       json{{"name", "ent_b"},  {"type", "integer"}, {"description", "second entity index within the sketch"}},
                       json{{"name", "end_b"},  {"type", "integer"}, {"enum", json::array({0, 1})}, {"default", 0}, {"description", "0 = start/p0 side, 1 = end/p1 side"}},
+                  })}},
+            json{{"name", "tie_rod"}, {"summary", "Anti-warp tie rod: M6 rod, DIN 9021 washer and M6 nut at each end in sealed pockets joined by a channel. Span = the body's length along the picked end face's normal (meant for 100..350 mm). The print must be paused at pause_height_mm to put the hardware in."},
+                  {"params", json::array({
+                      json{{"name", "face"},         {"type", "integer"}, {"description", "face id of a flat upright end face"}},
+                      json{{"name", "body"},         {"type", "integer"}, {"default", -1}, {"description", "body of that face; omit for the last body"}},
+                      json{{"name", "floor"},        {"type", "number"}, {"unit", "mm"}, {"default", 1.5}},
+                      json{{"name", "end_wall"},     {"type", "number"}, {"unit", "mm"}, {"default", 8}},
+                      json{{"name", "xy_clearance"}, {"type", "number"}, {"unit", "mm"}, {"default", 0.25}, {"min", 0}, {"max", 1}},
+                      json{{"name", "z_clearance"},  {"type", "number"}, {"unit", "mm"}, {"default", 0.2}, {"min", 0}, {"max", 1}},
+                      json{{"name", "relief"},       {"type", "number"}, {"unit", "mm"}, {"default", 0}, {"description", "extra pocket length behind each nut"}},
+                      json{{"name", "offset"},       {"type", "number"}, {"unit", "mm"}, {"default", 0}, {"description", "rod axis sideways from the middle of the part"}},
+                      json{{"name", "channel"},      {"type", "string"}, {"enum", json::array({"teardrop", "square"})}, {"default", "teardrop"}},
                   })}},
             json{{"name", "rib"}, {"summary", "Grow a thin rib wall (stiffener) from an open Line sketch entity, fused to a body."},
                   {"params", json::array({
@@ -6408,6 +6421,49 @@ json action_nut_trap(DesignPanel* panel, const json& params)
     }
 }
 
+json action_tie_rod(DesignPanel* panel, const json& params)
+{
+    CadDocument& doc = panel->mcp_doc();
+    int body, face; TopoDS_Face fc;
+    if (!face_of_params(params, doc, body, face, fc)) throw std::runtime_error("tie_rod needs 'face': the flat end face the rod enters from");
+    CadFeature f;
+    f.tr_floor    = params.value("floor", f.tr_floor);
+    f.tr_end_wall = params.value("end_wall", f.tr_end_wall);
+    f.tr_xy       = params.value("xy_clearance", f.tr_xy);
+    f.tr_z        = params.value("z_clearance", f.tr_z);
+    f.tr_relief   = params.value("relief", f.tr_relief);
+    f.tr_offset   = params.value("offset", f.tr_offset);
+    const std::string channel = params.value("channel", std::string("teardrop"));
+    if (channel != "teardrop" && channel != "square") throw std::runtime_error("'channel' must be teardrop or square");
+    f.tr_shape = channel == "square" ? 1 : 0;
+    const TopoDS_Shape shape = doc.bodies[size_t(body)].shape;   // the part before the cut: the numbers come from it
+    doc.checkpoint();
+    try {
+        const int fi = doc.add_tie_rod(body, face, f, "Tie rod");
+        const bool ok = doc.recompute();
+        if (!ok) {
+            const std::string why = doc.error;
+            doc.undo();
+            panel->mcp_after_change();
+            return json{{"ok", false}, {"error", why}};
+        }
+        double span = 0;
+        CadDocument::tie_rod_void(doc.features[size_t(fi)], shape, span);
+        const auto l = CadDocument::tie_rod_layout(doc.features[size_t(fi)], span);
+        json warnings = json::array();
+        for (const auto& w : doc.feature_warnings)
+            if (w.first == fi) warnings.push_back(w.second);
+        panel->mcp_after_change();
+        return json{{"ok", true}, {"feature_index", fi}, {"span_mm", span}, {"channel_length_mm", l.channel_len}, {"rod_cut_length_mm", l.rod_len},
+                    {"pocket_length_mm", l.pocket_len}, {"pocket_width_mm", l.pocket_width}, {"rod_axis_height_mm", l.axis_h},
+                    {"pause_height_mm", l.top_h}, {"warnings", warnings}};
+    } catch (const std::exception& ex) {
+        doc.undo();
+        panel->mcp_after_change();
+        return json{{"ok", false}, {"error", ex.what()}};
+    }
+}
+
 json action_rename_feature(DesignPanel* panel, const json& params)
 {
     CadDocument& doc = panel->mcp_doc();
@@ -6989,6 +7045,7 @@ json call_method_core(DesignPanel* panel, const std::string& method, const json&
     if (method == "pattern_on_curve") return action_pattern_on_curve(panel, params);
     if (method == "shell")          return action_shell(panel, params);
     if (method == "rib")            return action_rib(panel, params);
+    if (method == "tie_rod")        return action_tie_rod(panel, params);
     if (method == "draft")          return action_draft(panel, params);
     if (method == "mirror")         return action_mirror(panel, params);
     if (method == "sketch_begin")   return action_sketch_begin(panel, params);

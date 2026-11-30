@@ -9,6 +9,8 @@
 #include "libslic3r/CAD/SketchConstraints.hpp"
 #include "libslic3r/CAD/SketchSolver.hpp"
 #include <BRepBndLib.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <GC_MakeArcOfCircle.hxx>
 #include <Bnd_Box.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include "libslic3r/CAD/SketchImport.hpp"   // transform_regions for imported art
@@ -1484,6 +1486,147 @@ bool CadDocument::bolt_clearance(const std::string& designation, double& diamete
     const HoleStdEntry* e = hole_std_lookup(designation);
     if (e != nullptr) diameter = e->clearance;
     return e != nullptr;
+}
+
+namespace {
+// M6 hardware, nominal: threaded rod, DIN 9021 wide washer, DIN 934 nut.
+constexpr double kRodD = 6.0, kWasherD = 18.0, kWasherT = 1.6, kNutAf = 10.0, kNutT = 5.0;
+constexpr double kMinChannel = 10.0, kMinCover = 1.0, kSpanMin = 100.0, kSpanMax = 350.0;
+
+double shape_volume(const TopoDS_Shape& s)
+{
+    GProp_GProps g;
+    BRepGProp::VolumeProperties(s, g);
+    return std::abs(g.Mass());
+}
+
+int shell_count(const TopoDS_Shape& s)
+{
+    int n = 0;
+    for (TopExp_Explorer ex(s, TopAbs_SHELL); ex.More(); ex.Next()) ++n;
+    return n;
+}
+} // namespace
+
+CadDocument::TieRodLayout CadDocument::tie_rod_layout(const CadFeature& f, double span)
+{
+    if (!(f.tr_floor > 0 && f.tr_end_wall > 0 && f.tr_xy >= 0 && f.tr_xy <= 1 && f.tr_z >= 0 && f.tr_z <= 1 && f.tr_relief >= 0))
+        throw std::runtime_error(_u8L("tie rod: floor and end wall must be above 0, clearances between 0 and 1 mm, relief not negative"));
+    TieRodLayout l;
+    l.pocket_len    = f.tr_relief + kNutT + kWasherT + 2.0 * f.tr_xy;
+    l.pocket_width  = kWasherD + 2.0 * f.tr_xy;
+    l.channel_len   = span - 2.0 * (f.tr_end_wall + l.pocket_len);
+    l.channel_width = kRodD + 2.0 * f.tr_xy;
+    l.rod_len       = l.channel_len + 2.0 * (kWasherT + kNutT);
+    l.axis_h        = f.tr_floor + 0.5 * kWasherD;
+    l.top_h         = f.tr_floor + kWasherD + f.tr_z;
+    if (l.channel_len < kMinChannel - 1e-9)
+        throw std::runtime_error(format(_u8L("tie rod: the part is %1% mm long, too short; end walls and pockets need at least %2% mm"),
+                                        float_to_string_decimal_point(span, 1),
+                                        float_to_string_decimal_point(2.0 * (f.tr_end_wall + l.pocket_len) + kMinChannel, 1)));
+    return l;
+}
+
+TopoDS_Shape CadDocument::tie_rod_void(const CadFeature& f, const TopoDS_Shape& body, double& span)
+{
+    if (body.IsNull()) throw std::runtime_error(_u8L("tie rod needs a body"));
+    if (std::abs(f.plane.normal.z()) > 1e-3)
+        throw std::runtime_error(_u8L("tie rod: pick an upright end face; the rod runs level with the bed"));
+    // Local frame: u along the rod from the picked end, v across, w up.
+    const Vec3d in = -Vec3d(f.plane.normal.x(), f.plane.normal.y(), 0).normalized();
+    gp_Trsf to_local;
+    to_local.SetTransformation(gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(in.x(), in.y(), 0)));
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(BRepBuilderAPI_Transform(body, to_local, true).Shape(), box, false, false);
+    double u0, v0, w0, u1, v1, w1;
+    box.Get(u0, v0, w0, u1, v1, w1);
+    span = u1 - u0;
+    const TieRodLayout l = tie_rod_layout(f, span);
+    if (w1 - w0 < l.top_h + kMinCover - 1e-6)
+        throw std::runtime_error(format(_u8L("tie rod: the part is %1% mm tall; the sealed pockets need at least %2% mm"),
+                                        float_to_string_decimal_point(w1 - w0, 1), float_to_string_decimal_point(l.top_h + kMinCover, 1)));
+
+    const double vc = 0.5 * (v0 + v1) + f.tr_offset, a = w0 + l.axis_h, top = w0 + l.top_h, bottom = w0 + f.tr_floor;
+    // A prism along u of a closed profile given in (v, w).
+    auto prism = [](double ua, double ub, const TopoDS_Wire& wire) {
+        return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(wire, true).Face(), gp_Vec(ub - ua, 0, 0)).Shape();
+    };
+    auto polygon = [vc](double u, std::initializer_list<std::pair<double, double>> pts) {
+        BRepBuilderAPI_MakePolygon p;
+        for (const auto& [v, w] : pts) p.Add(gp_Pnt(u, vc + v, w));
+        p.Close();
+        return p.Wire();
+    };
+    auto rect = [&](double u, double half, double lo, double hi) { return polygon(u, { { -half, lo }, { half, lo }, { half, hi }, { -half, hi } }); };
+
+    const double nut_h = 0.5 * kNutAf + f.tr_xy, nut_r = 2.0 * nut_h / std::sqrt(3.0);
+    const double nut_len = kNutT + f.tr_xy, wide = 0.5 * l.pocket_width, r = 0.5 * l.channel_width;
+
+    std::vector<TopoDS_Shape> parts;
+    for (const bool far_end : { false, true }) {
+        // [a, b] measured from this end of the part
+        auto range = [&](double from, double to) { return far_end ? std::make_pair(u1 - to, u1 - from) : std::make_pair(u0 + from, u0 + to); };
+        const double s = f.tr_end_wall, seat = s + f.tr_relief;
+        if (f.tr_relief > 1e-6) {
+            const auto [ua, ub] = range(s, seat);
+            parts.push_back(prism(ua, ub, rect(ua, wide, bottom, top)));
+        }
+        {   // Nut seat: the lower half of the hexagon (flats upright, so the nut cannot turn), open upwards to drop it in.
+            const auto [ua, ub] = range(seat, seat + nut_len);
+            parts.push_back(prism(ua, ub, polygon(ua, { { -nut_h, a - 0.5 * nut_r }, { 0.0, a - nut_r }, { nut_h, a - 0.5 * nut_r },
+                                                        { nut_h, top }, { -nut_h, top } })));
+        }
+        const auto [ua, ub] = range(seat + nut_len, s + l.pocket_len);
+        parts.push_back(prism(ua, ub, rect(ua, wide, bottom, top)));
+    }
+    {   // Channel, run 0.5 mm into both washer pockets so the union has no coplanar contact to leave a skin.
+        const double ua = u0 + f.tr_end_wall + l.pocket_len - 0.5, ub = u1 - f.tr_end_wall - l.pocket_len + 0.5;
+        if (f.tr_shape == 1) {
+            parts.push_back(prism(ua, ub, rect(ua, r, a - r, a + r)));
+        } else {   // teardrop: round below, two 45 degree sides meeting above, so the roof prints without sagging
+            const double k = r / std::sqrt(2.0);
+            const gp_Pnt right(ua, vc + k, a + k), low(ua, vc, a - r), left(ua, vc - k, a + k), apex(ua, vc, a + r * std::sqrt(2.0));
+            BRepBuilderAPI_MakeWire wire;
+            wire.Add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(right, low, left).Value()).Edge());
+            wire.Add(BRepBuilderAPI_MakeEdge(left, apex).Edge());
+            wire.Add(BRepBuilderAPI_MakeEdge(apex, right).Edge());
+            parts.push_back(prism(ua, ub, wire.Wire()));
+        }
+    }
+
+    TopTools_ListOfShape args, tools;
+    args.Append(parts.front());
+    for (size_t i = 1; i < parts.size(); ++i) tools.Append(parts[i]);
+    BRepAlgoAPI_Fuse fuse;
+    fuse.SetArguments(args);
+    fuse.SetTools(tools);
+    fuse.Build();
+    if (!fuse.IsDone()) throw std::runtime_error(_u8L("tie rod: could not build the pockets"));
+    ShapeUpgrade_UnifySameDomain unify(fuse.Shape(), true, true, false);
+    unify.Build();
+    return BRepBuilderAPI_Transform(unify.Shape(), to_local.Inverted(), true).Shape();
+}
+
+int CadDocument::add_tie_rod(int body, int face, const CadFeature& params, const std::string& name)
+{
+    if (body < 0 || body >= int(bodies.size())) throw std::runtime_error(_u8L("tie rod needs a body"));
+    CadFeature f = params;
+    f.type = CadFeatureType::TieRod;
+    f.name = name;
+    if (!tie_rod_on_face(f, bodies[size_t(body)].shape, body, face))
+        throw std::runtime_error(_u8L("tie rod: pick a flat end face"));
+    return append_feature(f);
+}
+
+bool CadDocument::tie_rod_on_face(CadFeature& f, const TopoDS_Shape& shape, int body, int face)
+{
+    const TopoDS_Face fc = GeometryEngine::face_by_index(shape, face);
+    if (fc.IsNull() || BRepAdaptor_Surface(fc).GetType() != GeomAbs_Plane) return false;
+    f.plane        = text_plane_on_face(fc);
+    f.plane.origin = GeometryEngine::face_centroid_world(fc);
+    f.attach_body = f.target_body = body;
+    f.attach_face = face;
+    return true;
 }
 
 std::vector<Vec2d> CadDocument::nut_trap_outline(double af, double x, double y, double slot)
@@ -3783,6 +3926,24 @@ void CadDocument::apply_feature(TopoDS_Shape& result, bool& have_body,
         }
         break;
     }
+    case CadFeatureType::TieRod: {
+        if (!have_body) throw std::runtime_error(_u8L("tie rod needs a body"));
+        double span = 0;
+        const TopoDS_Shape cavity = tie_rod_void(f, result, span);
+        BRepAlgoAPI_Cut cut(result, cavity);
+        if (!cut.IsDone() || cut.Shape().IsNull() || !BRepCheck_Analyzer(cut.Shape()).IsValid())
+            throw std::runtime_error(_u8L("tie rod cut failed"));
+        // Sealed and inside: all of the void comes out of material, and it stays a closed cavity (one more shell).
+        const double want = shape_volume(cavity), got = shape_volume(result) - shape_volume(cut.Shape());
+        if (std::abs(want - got) > std::max(0.01, 1e-6 * want) || shell_count(cut.Shape()) != shell_count(result) + 1)
+            throw std::runtime_error(_u8L("tie rod: the pockets or the channel would break out of the part or into another cavity; "
+                                          "widen the part, or move the rod sideways"));
+        result = cut.Shape();
+        if (span < kSpanMin - 1e-6 || span > kSpanMax + 1e-6)
+            m_pending_warnings.push_back(format(_u8L("tie rod: the span is %1% mm, outside the 100 to 350 mm it is meant for"),
+                                                float_to_string_decimal_point(span, 1)));
+        break;
+    }
     case CadFeatureType::Rib: {
         if (!have_body) throw std::runtime_error(_u8L("rib needs a body"));
         if (f.rib_sketch_ref < 0 || f.rib_sketch_ref >= (int)features.size())
@@ -5771,7 +5932,8 @@ bool CadDocument::recompute()
         // the plane onto it.
         auto attach_update = [&](size_t fi, auto was) {
             CadFeature& f = features[fi];
-            const std::string what = f.type == CadFeatureType::Sketch ? _u8L("the sketch") : f.type == CadFeatureType::Hole ? _u8L("the hole") : _u8L("the thread");
+            const std::string what = f.type == CadFeatureType::Sketch ? _u8L("the sketch") : f.type == CadFeatureType::Hole ? _u8L("the hole")
+                                   : f.type == CadFeatureType::TieRod ? _u8L("the tie rod") : _u8L("the thread");
             auto warn = [&](const std::string& why) { feature_warnings.emplace_back(int(fi), what + why + _u8L("; it stays where it is")); };
             const int tb = f.attach_body;
             if (tb < 0 || tb >= int(built.size())) { warn(_u8L("'s body no longer exists at this point")); return; }
@@ -5860,7 +6022,8 @@ bool CadDocument::recompute()
             if (!incremental) { replay_feature(fi, built); ++replay_stats.replayed; continue; }
             const bool solid_feature = !replay_is_trivial(features[fi]);
             const bool on_face = features[fi].enabled && features[fi].attach_face >= 0
-                              && (features[fi].type == CadFeatureType::Sketch || features[fi].type == CadFeatureType::Hole || features[fi].type == CadFeatureType::Thread);
+                              && (features[fi].type == CadFeatureType::Sketch || features[fi].type == CadFeatureType::Hole || features[fi].type == CadFeatureType::Thread
+                                  || features[fi].type == CadFeatureType::TieRod);
             // What this feature saw last time, found under its bytes as they are now: before the face follow and the id remap
             // below change them.
             auto was = m_seen_by_feature.end();

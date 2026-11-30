@@ -1090,6 +1090,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
         fadd("color", b_color);
         m_verb_actions["btn:sketch3d"] = [this] { start_sketch3d(); };
         m_verb_actions["btn:colour"] = [this] { on_set_body_color(); };
+        m_verb_actions["btn:tie_rod"] = [this] { open_tool(Tool::TieRod); };
         m_verb_actions["btn:zoom_to"] = [this] { zoom_to_selection(); };
         m_verb_actions["btn:delete"] = [this] { on_delete_feature(); };
         // A row's double-click is Edit, so renaming needs a door of its own. The offer is this
@@ -2686,6 +2687,41 @@ DesignPanel::DesignPanel(wxWindow* parent)
     
     }
 
+    // --- Tie rod (anti-warp: M6 rod, washer and nut sealed inside the part) ---
+    {
+        CardModel* c = add_card(m_box_tie, "design_hole", _L("Tie rod"));
+        m_hdr_tie = c->title();
+        m_tie_face = c->make_text(_L("(pick an end face)"));
+        m_tie_face->SetReference();
+        c->row(_L("End face"), m_tie_face);
+        auto spin = [this, c](const wxString& label, double v, double lo, double hi) {
+            NumField* s = c->make_spin(v, lo, hi);
+            s->Bind(wxEVT_SPINCTRLDOUBLE, [this](wxSpinDoubleEvent&) { refresh_preview(); });
+            c->row(label, s);
+            return s;
+        };
+        const CadFeature d;
+        m_tie_floor  = spin(_L("Floor"), d.tr_floor, 0.2, 1000.0);
+        m_tie_wall   = spin(_L("End wall"), d.tr_end_wall, 0.4, 1000.0);
+        m_tie_xy     = spin(_L("Side clearance"), d.tr_xy, 0.0, 1.0);
+        m_tie_z      = spin(_L("Top clearance"), d.tr_z, 0.0, 1.0);
+        m_tie_relief = spin(_L("Tool relief"), d.tr_relief, 0.0, 100.0);
+        m_tie_offset = spin(_L("Sideways offset"), d.tr_offset, -1000.0, 1000.0);
+        m_tie_shape  = c->make_combo();
+        m_tie_shape->Append(_L("Teardrop"));
+        m_tie_shape->Append(_L("Square"));
+        m_tie_shape->SetSelection(d.tr_shape);
+        m_tie_shape->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { refresh_preview(); });
+        c->row(_L("Channel"), m_tie_shape);
+        m_tie_span = c->make_text(wxString::FromUTF8("-"));
+        c->row(_L("Span"), m_tie_span);
+        m_tie_cut = c->make_text(wxString::FromUTF8("-"));
+        c->row(_L("Cut rod to"), m_tie_cut);
+        m_tie_pause = c->make_text(wxString::FromUTF8("-"));
+        c->row(_L("Pause print at"), m_tie_pause);
+        c->note(_L("M6 rod with a wide washer (DIN 9021) and a nut at each end, sealed inside the part. Pause the print at the height shown, drop them in, resume."));
+    }
+
     // --- Sheet metal (rule, base flange, edge flange, contour flange, hem, unfold, refold) ---
     {
         CardModel* c = add_card(m_box_sheet, "design_sheet", _L("Sheet metal"));
@@ -3394,6 +3430,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     m_box_mirror->Show(false);
     m_box_thicken->Show(false);
     m_box_rib->Show(false);
+    m_box_tie->Show(false);
     m_box_sheet->Show(false);   // missing here and in close_tool(): the card was on screen from startup and stayed after the tool ended
     m_box_project->Show(false);
     m_box_delete_face->Show(false);
@@ -3823,6 +3860,8 @@ DesignPanel::DesignPanel(wxWindow* parent)
                 : _L("(pick a side face)"));
             refresh_preview();
         }
+        if (m_active == Tool::TieRod)
+            refresh_preview();
         // Loft card open: clicking a body's face makes it a profile (the start of the loft, then the end).
         if (m_active == Tool::Loft && m_loft_list != nullptr && face >= 0 && body >= 0 && body < int(m_doc.bodies.size())) {
             loft_pick_face(body, face);
@@ -6248,6 +6287,44 @@ void DesignPanel::on_add_rib()
     refresh_tree();
 }
 
+void DesignPanel::tie_rod_sync()
+{
+    const CadFeature f = build_candidate(Tool::TieRod);
+    m_tie_face->SetLabel(f.attach_face >= 0 ? wxString::Format(_L("Face %d"), f.attach_face) : _L("(pick an end face)"));
+    wxString span_text = "-", cut_text = "-", pause_text = "-";
+    if (f.attach_face >= 0 && f.target_body >= 0 && f.target_body < int(m_doc.bodies.size())) {
+        try {
+            double span = 0;
+            CadDocument::tie_rod_void(f, m_doc.bodies[size_t(f.target_body)].shape, span);
+            const auto l = CadDocument::tie_rod_layout(f, span);
+            span_text  = wxString::Format(_L("%.1f mm"), span);
+            cut_text   = wxString::Format(_L("%.1f mm"), l.rod_len);
+            pause_text = wxString::Format(_L("Z %.1f mm"), l.top_h);
+        } catch (const std::exception&) {
+            // the preview says what is wrong
+        }
+    }
+    m_tie_span->SetLabel(span_text);
+    m_tie_cut->SetLabel(cut_text);
+    m_tie_pause->SetLabel(pause_text);
+}
+
+void DesignPanel::on_add_tie_rod()
+{
+    const CadFeature f = build_candidate(Tool::TieRod);
+    if (f.attach_face < 0) {
+        set_status(StatusKind::Error, _L("Pick the flat end face the rod enters from"));
+        return;
+    }
+    m_feature_counter++;
+    m_doc.add_tie_rod(f.attach_body, f.attach_face, f, feature_name(_L("Tie rod")));
+    if (!recompute_guarded(_L("Rebuilding model…")))
+        set_status(StatusKind::Error, wxString::Format(_L("The model could not be rebuilt: %s"), kernel_error_text(m_doc.error)));
+    else
+        set_status_ok();
+    refresh_tree();
+}
+
 static const CadFeatureType kSheetTypes[7] = { CadFeatureType::SmRule, CadFeatureType::SmBase, CadFeatureType::SmEdgeFlange,
                                               CadFeatureType::SmContourFlange, CadFeatureType::SmHem, CadFeatureType::SmUnfold,
                                               CadFeatureType::SmRefold };
@@ -8112,6 +8189,7 @@ const char* DesignPanel::tree_icon_for(CadFeatureType t)
     case CadFeatureType::SmHem:
     case CadFeatureType::SmUnfold:
     case CadFeatureType::SmRefold:       return "design_sheet";
+    case CadFeatureType::TieRod:        return "design_hole";
     case CadFeatureType::Rib:
     case CadFeatureType::SurfaceExtrude:
     case CadFeatureType::SurfaceRevolve:
@@ -10921,6 +10999,17 @@ void DesignPanel::load_feature_into_dialog(const CadFeature& f)
         m_thicken_flip->SetValue(f.thicken_flip);
         break;
     }
+    case CadFeatureType::TieRod: {
+        m_sel_solid_face = -1;   // until a face is clicked, the feature keeps the end it has
+        m_tie_floor->SetValue(f.tr_floor);
+        m_tie_wall->SetValue(f.tr_end_wall);
+        m_tie_xy->SetValue(f.tr_xy);
+        m_tie_z->SetValue(f.tr_z);
+        m_tie_relief->SetValue(f.tr_relief);
+        m_tie_offset->SetValue(f.tr_offset);
+        m_tie_shape->SetSelection(f.tr_shape);
+        break;
+    }
     case CadFeatureType::Rib: {
         fill_body_choice(m_rib_body, m_edit_index, f.target_body);
         {
@@ -11174,6 +11263,11 @@ void DesignPanel::edit_feature_at(int sel)
         m_edit_index = sel;
         load_feature_into_dialog(f);
         open_tool(Tool::Thicken);
+        break;
+    case CadFeatureType::TieRod:
+        m_edit_index = sel;
+        load_feature_into_dialog(f);
+        open_tool(Tool::TieRod);
         break;
     case CadFeatureType::Rib:
         m_edit_index = sel;
@@ -11698,6 +11792,18 @@ CadFeature DesignPanel::build_candidate(Tool t) const
         f.rib_depth      = m_rib_depth->GetValue();
         break;
     }
+    case Tool::TieRod:
+        f.type = CadFeatureType::TieRod;
+        if (m_sel_solid_face >= 0 && m_sel_solid_body >= 0 && m_sel_solid_body < int(m_doc.bodies.size()))
+            CadDocument::tie_rod_on_face(f, m_doc.bodies[size_t(m_sel_solid_body)].shape, m_sel_solid_body, m_sel_solid_face);
+        f.tr_floor    = m_tie_floor->GetValue();
+        f.tr_end_wall = m_tie_wall->GetValue();
+        f.tr_xy       = m_tie_xy->GetValue();
+        f.tr_z        = m_tie_z->GetValue();
+        f.tr_relief   = m_tie_relief->GetValue();
+        f.tr_offset   = m_tie_offset->GetValue();
+        f.tr_shape    = m_tie_shape->GetSelection() == 1 ? 1 : 0;
+        break;
     case Tool::Sheet: {
         static const CadFeatureType kTypes[] = { CadFeatureType::SmRule, CadFeatureType::SmBase, CadFeatureType::SmEdgeFlange,
                                                  CadFeatureType::SmContourFlange, CadFeatureType::SmHem, CadFeatureType::SmUnfold,
@@ -11929,7 +12035,8 @@ bool DesignPanel::mcp_card_open(const std::string& card)
                 {"cut", Tool::Cut}, {"transform", Tool::Transform}, {"rib", Tool::Rib}, {"plane", Tool::Plane}, {"axis", Tool::Axis},
                 {"coordsys", Tool::CoordSys}, {"mate", Tool::Mate}, {"project", Tool::Project}, {"deleteface", Tool::DeleteFace},
                 {"loft", Tool::Loft}, {"surface_loft", Tool::SurfaceLoft}, {"hole", Tool::Hole}, {"thread", Tool::Thread},
-                {"helix", Tool::Helix}, {"surface_offset", Tool::SurfaceOffset}, {"thicken_surface", Tool::ThickenSurface}};
+                {"helix", Tool::Helix}, {"surface_offset", Tool::SurfaceOffset}, {"thicken_surface", Tool::ThickenSurface},
+                {"tie_rod", Tool::TieRod}};
              plain.count(card))
         open_tool(plain.at(card));   // no setup of its own: the card shows what it still needs
     else if (card == "shell")    open_tool(Tool::Shell);
@@ -11982,6 +12089,13 @@ bool DesignPanel::mcp_card_set(const std::string& key, double v)
     if (key == "thin_in")         return spin(m_thin_in);
     if (key == "thin_out")        return spin(m_thin_out);
     if (key == "shell_thickness") return spin(m_shell_thickness);
+    if (key == "tie_floor")       return spin(m_tie_floor);
+    if (key == "tie_wall")        return spin(m_tie_wall);
+    if (key == "tie_xy")          return spin(m_tie_xy);
+    if (key == "tie_z")           return spin(m_tie_z);
+    if (key == "tie_relief")      return spin(m_tie_relief);
+    if (key == "tie_offset")      return spin(m_tie_offset);
+    if (key == "tie_channel")     { if (!combo(m_tie_shape)) return false; refresh_preview(); return true; }
     if (key == "draft_angle")     return spin(m_draft_angle);
     if (key == "add_shell_face")  { if (m_shell_add_btn) { wxCommandEvent e(wxEVT_BUTTON); m_shell_add_btn->GetEventHandler()->ProcessEvent(e); } return true; }
     if (key == "add_delete_face") { if (m_del_face_add_btn) { wxCommandEvent e(wxEVT_BUTTON); m_del_face_add_btn->GetEventHandler()->ProcessEvent(e); } return m_del_face_add_btn != nullptr; }
@@ -13474,6 +13588,7 @@ void DesignPanel::refresh_preview()
 {
     if (m_active == Tool::None) { m_viewport->clear_preview(); return; }
     sync_slots();
+    if (m_active == Tool::TieRod) tie_rod_sync();
     {
         const wxString why = missing_reference_text(m_active);
         if (!why.IsEmpty()) {
@@ -13607,7 +13722,7 @@ void DesignPanel::refresh_preview()
     // doubled with the ghost. A hole's cut lies inside the old solid, so without this the body
     // would hide it entirely. Before a valid pick the body stays visible so it can be picked.
     m_viewport->set_body_hidden((m_active == Tool::Dressup || m_active == Tool::Draft ||
-                                 m_active == Tool::Hole) && ok);
+                                 m_active == Tool::Hole || m_active == Tool::TieRod) && ok);
     m_status->Refresh();
 
     // Refresh the in-canvas Extrude depth arrow (self-gates: only while the Extrude card is open).
@@ -13733,6 +13848,7 @@ void DesignPanel::open_tool(Tool t)
     m_box_mirror->Show(t == Tool::Mirror);
     m_box_thicken->Show(t == Tool::Thicken);
     m_box_rib->Show(t == Tool::Rib);
+    m_box_tie->Show(t == Tool::TieRod);
     m_box_sheet->Show(t == Tool::Sheet);
     m_box_project->Show(t == Tool::Project);
     m_box_delete_face->Show(t == Tool::DeleteFace);
@@ -13894,6 +14010,7 @@ void DesignPanel::open_tool(Tool t)
     case Tool::Mirror:      m_hdr_mirror->SetLabel(title(_L("Mirror")));         break;
     case Tool::Thicken:     m_hdr_thicken->SetLabel(title(_L("Thicken")));       break;
     case Tool::Rib:         m_hdr_rib->SetLabel(title(_L_CONTEXT("Rib", "Design")));               break;
+    case Tool::TieRod:      m_hdr_tie->SetLabel(title(_L("Tie rod")));                            break;
     case Tool::Sheet:       m_hdr_sheet->SetLabel(title(_L("Sheet metal")));                       break;
     case Tool::Project:     m_hdr_project->SetLabel(title(_L_CONTEXT("Project", "Design")));       break;
     case Tool::DeleteFace:  m_hdr_delete_face->SetLabel(title(_L("Delete Face"))); break;
@@ -13993,6 +14110,7 @@ void DesignPanel::close_tool()
     m_box_mirror->Show(false);
     m_box_thicken->Show(false);
     m_box_rib->Show(false);
+    m_box_tie->Show(false);
     m_box_sheet->Show(false);
     m_box_project->Show(false);
     m_box_delete_face->Show(false);
@@ -14070,6 +14188,7 @@ void DesignPanel::confirm_tool()
     case Tool::Mirror:       on_add_mirror();       break;
     case Tool::Thicken:      on_add_thicken();      break;
     case Tool::Rib:          on_add_rib();          break;
+    case Tool::TieRod:       on_add_tie_rod();      break;
     case Tool::Sheet:        on_add_sheet();        break;
     case Tool::Project:      on_add_project();      break;
     case Tool::DeleteFace:   on_add_delete_face();  break;
@@ -14240,6 +14359,10 @@ wxString DesignPanel::missing_reference_text(Tool t) const
     case Tool::DeleteFace:
         if (no_body) return need_body;
         if (m_del_faces.empty()) return _L("Select the faces to delete: click one, then press Add picked face");
+        break;
+    case Tool::TieRod:
+        if (no_body) return need_body;
+        if (!editing && m_sel_solid_face < 0) return _L("Select the end face the rod enters from: click it in the viewport");
         break;
     case Tool::Rib:
         if (no_body) return need_body;

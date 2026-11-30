@@ -186,7 +186,7 @@ def main():
                 tstr(v.get("family")), cstr(v.get("icon")), tstr(v.get("hint"))))
     lines += [
         "};",
-        f"static const int kOfferVerbCount = {len(A['verbs'])};",
+        "static const int kOfferVerbCount = int(sizeof(kOfferVerbs) / sizeof(kOfferVerbs[0]));",
         "",
         "}} // namespace Slic3r::GUI",
         "",

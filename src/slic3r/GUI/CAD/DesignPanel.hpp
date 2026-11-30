@@ -182,7 +182,7 @@ public:
     void hydrate_from_model();
 
 private:
-    enum class Tool { None, Sketch, Extrude, Dressup, Hole, Thread, Shell, Revolve, Sweep, Pattern, Plane, Loft, Draft, Boolean, Cut, Insert, Axis, CoordSys, SurfaceExtrude, SurfaceRevolve, SurfaceLoft, SurfaceFill, SurfaceOffset, ThickenSurface, Transform, Mirror, Thicken, Rib, Project, DeleteFace, Helix, Mate, Sheet };
+    enum class Tool { None, Sketch, Extrude, Dressup, Hole, Thread, Shell, Revolve, Sweep, Pattern, Plane, Loft, Draft, Boolean, Cut, Insert, Axis, CoordSys, SurfaceExtrude, SurfaceRevolve, SurfaceLoft, SurfaceFill, SurfaceOffset, ThickenSurface, Transform, Mirror, Thicken, Rib, Project, DeleteFace, Helix, Mate, Sheet, TieRod };
     // Which numeric fields an expression can be bound to, per feature type. A member rather
     // than a file-static helper so Tool — 32 values of purely internal card state — does not
     // have to become part of this panel's public API just to be named in a signature.
@@ -269,6 +269,8 @@ private:
     void on_add_mirror();
     void on_add_thicken();
     void on_add_rib();
+    void on_add_tie_rod();
+    void tie_rod_sync();   // the card's end face and the numbers that follow from it
     // Sheet metal: ONE card with a mode (rule / base flange / edge flange / contour flange / hem / unfold / refold).
     void on_add_sheet();
     void open_sheet(int mode);              // the ribbon verbs: preset the mode, check the document, open the card
@@ -570,6 +572,19 @@ private:
     CardModel*  m_box_mirror{nullptr};
     CardModel*  m_box_thicken{nullptr};
     CardModel*  m_box_rib{nullptr};
+    CardModel*  m_box_tie{nullptr};
+    CardText*    m_hdr_tie{nullptr};
+    CardText*    m_tie_face{nullptr};
+    CardText*    m_tie_span{nullptr};
+    CardText*    m_tie_cut{nullptr};
+    CardText*    m_tie_pause{nullptr};
+    NumField*    m_tie_floor{nullptr};
+    NumField*    m_tie_wall{nullptr};
+    NumField*    m_tie_xy{nullptr};
+    NumField*    m_tie_z{nullptr};
+    NumField*    m_tie_relief{nullptr};
+    NumField*    m_tie_offset{nullptr};
+    ChoiceField* m_tie_shape{nullptr};
     CardModel*  m_box_sheet{nullptr};
     CardModel*  m_box_project{nullptr};
     CardModel*  m_box_delete_face{nullptr};

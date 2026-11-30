@@ -533,6 +533,25 @@
       "hint": "Drill a hole, centered on a picked face or placed on a plane"
     },
     {
+      "id": "tie_rod",
+      "name": "Tie rod",
+      "slot": "remove",
+      "key": null,
+      "feature": "TieRod",
+      "mcp": "tie_rod",
+      "accepts": [
+        "face_planar"
+      ],
+      "needs": {
+        "bodies": 1
+      },
+      "refusal": "Pick the flat end face the rod enters from",
+      "gui": true,
+      "action": "btn:tie_rod",
+      "icon": "design_hole",
+      "hint": "M6 anti-warp tie rod sealed inside the part: pick the end face it enters from"
+    },
+    {
       "id": "thread",
       "name": "Thread",
       "slot": "remove",
