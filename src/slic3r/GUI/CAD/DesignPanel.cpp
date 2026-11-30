@@ -541,7 +541,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
         if (!m_viewport || !m_viewport->is_sketching()) return;
         const int n = m_viewport->include_into_sketch(m_doc.in_plane_edges(m_viewport->sketch_plane()));
         set_status(n > 0 ? StatusKind::Info : StatusKind::Warning,
-                   n > 0 ? wxString::Format(_L("Included %d edge(s) of the model as fixed reference lines"), n)
+                   n > 0 ? wxString::Format(_L("Included %d edge(s) of the model as reference lines"), n)
                          : _L("No edge of the model lies in this sketch's plane (or they are already included)"));
     };
     // N: square up to the plane. Not a view preference but part of drawing — a sketch read at an
@@ -3452,6 +3452,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
                 end_edit_rollback(true);
                 if (m_doc.replace_feature(m_edit_index, edited)) {
                     if (!cons.empty()) m_doc.solve_sketch_feature(m_edit_index);
+                    m_doc.link_included_edges(m_edit_index);   // included reference lines follow their edges
                     m_doc.recompute();
                     set_status(StatusKind::Info, _L("Sketch updated"));
                     m_edit_index = -1;
@@ -3483,6 +3484,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
                 m_attach_body = m_attach_face = -1;
             }
             if (!cons.empty()) m_doc.solve_sketch_feature(sk);   // enforce driving dimensions
+            m_doc.link_included_edges(sk);                       // included reference lines follow their edges
             m_doc.recompute();
             set_status(StatusKind::Info, cons.empty()
                 ? _L("Sketch created — select it, then right-click to Extrude")

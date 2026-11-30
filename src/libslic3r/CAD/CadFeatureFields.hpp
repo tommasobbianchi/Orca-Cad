@@ -133,12 +133,17 @@ template<class V, class F> void cad_fields_expr(V& v, F& f)
     v(f.expr);
 }
 
+template<class V, class F> void cad_fields_link(V& v, F& f)
+{
+    v.ref(f.link_src); v(f.link_ord); v(f.link_edge); v(f.link_was); v(f.link_face); v(f.link_offset); v(f.link_samples);
+}
+
 // Group ids, as written to the recipe. NEVER renumber or reuse one.
 enum CadGroupId : uint16_t {
     GroupSketch = 1, GroupImport, GroupExtrude, GroupDressup, GroupHoleThread, GroupShellDraft,
     GroupRevolveSweepLoft, GroupPattern, GroupDatum, GroupBooleanCutMirror, GroupHelixXfThicken,
-    GroupProjectRibMate, GroupSheetMetal, GroupExpr,
-    GroupLast = GroupExpr
+    GroupProjectRibMate, GroupSheetMetal, GroupExpr, GroupLink,
+    GroupLast = GroupLink
 };
 
 // Run `v` over the fields of group `id`; false for an id this build does not know.
@@ -159,6 +164,7 @@ template<class V, class F> bool cad_fields_of_group(uint16_t id, V& v, F& f)
     case GroupProjectRibMate:   cad_fields_project_rib_mate(v, f); return true;
     case GroupSheetMetal:       cad_fields_sheet_metal(v, f);      return true;
     case GroupExpr:             cad_fields_expr(v, f);             return true;
+    case GroupLink:             cad_fields_link(v, f);             return true;
     }
     return false;
 }

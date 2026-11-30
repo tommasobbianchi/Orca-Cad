@@ -11,6 +11,7 @@ A case (cases/<name>.py) only says HOW to use the tool:
     EDIT = True                   # False: the tool reads nothing from the sketch
     SUPPRESS_LAST = False         # True: what shows the tool's effect is a feature made after it
 Optional: def check(app, before, after) -> str | None   # tool-specific outcome, returns what is wrong
+          def observe(app) -> list of number lists         # what the tool makes that is no solid (compared like bodies)
 
 The invariants (no expected numbers needed):
     builds     the tool adds a feature, no document error, and changes the model
@@ -31,12 +32,13 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 OFFER = os.path.join(HERE, "..", "..", "..", "src", "slic3r", "GUI", "CAD", "DesignOffer.hpp")
 
-BACKLOG_MAX = 88   # tools without a case when this was last lowered: lower it with every case written, never raise it
+BACKLOG_MAX = 87   # tools without a case when this was last lowered: lower it with every case written, never raise it
 
 
 class App:
     def __init__(self, sock):
         self.sock = sock
+        self.observe = None   # set from the case being proved
 
     def call(self, method, **params):
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -128,7 +130,10 @@ class App:
             [round(b.get("volume", 0.0), 1), round(b.get("surface_area", 0.0), 1), b.get("faces", 0)]
             + [round(x, 2) for x in b.get("bbox", {}).get("min", [])] + [round(x, 2) for x in b.get("bbox", {}).get("max", [])]
             for b in d["bodies"])
-        return {"error": d.get("error", ""), "features": [f["type"] for f in d["features"]], "bodies": bodies}
+        features = [f["type"] for f in d["features"]]
+        if self.observe:
+            bodies += self.observe(self)
+        return {"error": d.get("error", ""), "features": features, "bodies": bodies}
 
 
 def same(a, b):
@@ -154,6 +159,7 @@ def need(cond, what):
 def prove(app, case, w1=60, w2=90):
     done = []
     edit = getattr(case, "EDIT", True)
+    app.observe = getattr(case, "observe", None)
 
     def build(w):
         app.new()

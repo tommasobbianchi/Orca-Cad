@@ -11877,3 +11877,82 @@ TEST_CASE("an extrude of the region between two crossing shapes follows the sket
     REQUIRE(loaded.replace_feature(sk, edited));
     CHECK_THAT(volume_of(loaded), WithinRel(750.0, 1e-4));
 }
+
+// What Include leaves in a sketch: the model's edges in the plane, construction and fixed.
+static int included_sketch(CadDocument& doc, const SketchPlane& plane)
+{
+    std::vector<SketchEntity> ents = doc.in_plane_edges(plane);
+    std::vector<SketchEntityConstraintDef> cons;
+    for (int i = 0; i < int(ents.size()); ++i) {
+        ents[i].construction = true;
+        for (SketchPointRole r : { SketchPointRole::P0, SketchPointRole::P1 }) {
+            SketchEntityConstraintDef c;
+            c.type = SketchConstraintType::Fix;
+            c.ea = i;
+            c.ra = r;
+            cons.push_back(c);
+        }
+    }
+    return doc.add_sketch_entities(ents, plane, "On top", cons);
+}
+
+TEST_CASE("included reference lines follow the edges they came from, also after reopening", "[CadDocument][loop][link]")
+{
+    CadDocument doc;
+    const int base = doc.add_sketch_entities(loop_rect(40, 20), SketchPlane::XY(), "Base", {});
+    doc.add_extrude(base, 10, false, BooleanMode::New, "Extrude");
+    REQUIRE(doc.recompute());
+    SketchPlane top = SketchPlane::XY();
+    top.origin.z() = 10;
+    const int sk = included_sketch(doc, top);
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.link_included_edges(sk) == 4);
+
+    auto widest = [sk](const CadDocument& d) {
+        double x = 0;
+        for (const SketchEntity& e : d.features[sk].entities) x = std::max({ x, e.p0.x(), e.p1.x() });
+        return x;
+    };
+    CHECK(widest(doc) == Approx(40));
+    CadDocument loaded;
+    REQUIRE(loaded.deserialize_recipe(doc.serialize_recipe()));
+    CadFeature edited = loaded.features[base];
+    edited.entities = loop_rect(70, 20);
+    REQUIRE(loaded.replace_feature(base, edited));
+    CHECK(widest(loaded) == Approx(70));
+    CHECK(loaded.feature_warnings.empty());
+}
+
+TEST_CASE("a curve taken from a body edge follows the body", "[CadDocument][loop][link]")
+{
+    using Catch::Matchers::WithinRel;
+    CadDocument doc;
+    const int base = doc.add_sketch_entities(loop_rect(40, 20), SketchPlane::XY(), "Base", {});
+    const int fill = doc.add_surface_fill(base, "Sheet");
+    REQUIRE(doc.recompute());
+    // the edge along the x axis, extended 5 mm
+    int edge = -1;
+    const auto edges = GeometryEngine::edges_of(doc.bodies.back().shape);
+    for (int i = 0; i < int(edges.size()); ++i) {
+        bool on_axis = true;
+        for (const Vec3d& p : GeometryEngine::sample_edge_world(edges[i])) on_axis = on_axis && std::abs(p.y()) < 1e-6;
+        if (on_axis) edge = i;
+    }
+    REQUIRE(edge >= 0);
+    const int a = doc.add_edge_curve(0, { edge }, -1, 0.0, 48, "Edge");
+    const int b = doc.add_edge_curve(0, { edge }, -1, 5.0, 48, "Extension edge");
+    doc.add_surface_loft({ a, b }, true, "Extension");
+    REQUIRE(doc.recompute());
+    auto length = [](const CadDocument& d, int f) { return (d.features[f].sk3_points.back() - d.features[f].sk3_points.front()).norm(); };
+    CHECK_THAT(length(doc, b), WithinRel(40.0, 1e-6));
+    CHECK(doc.features[b].sk3_points.front().y() == Approx(-5));
+    (void) fill;
+
+    CadDocument loaded;
+    REQUIRE(loaded.deserialize_recipe(doc.serialize_recipe()));
+    CadFeature edited = loaded.features[base];
+    edited.entities = loop_rect(70, 20);
+    REQUIRE(loaded.replace_feature(base, edited));
+    CHECK_THAT(length(loaded, a), WithinRel(70.0, 1e-6));
+    CHECK_THAT(length(loaded, b), WithinRel(70.0, 1e-6));
+}

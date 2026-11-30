@@ -424,6 +424,15 @@ struct CadFeature {
     // from the sketch shifts those after it, and the names stay where they were put.
     std::map<int, std::string> dim_names;
 
+    // Geometry taken from a body's edges, re-derived from them on every rebuild: a Sketch3D (surface extend / patch) or the
+    // reference lines a Sketch included. A source body is named by the feature that made it and its ordinal among that
+    // feature's bodies.
+    std::vector<int>          link_src, link_ord, link_edge;
+    std::vector<SketchEntity> link_was;        // Sketch: the included entity as last derived (how it is found again)
+    int                       link_face{-1};   // Sketch3D extension: the face the sheet continues from (-1 = the edge's only face)
+    double                    link_offset{0};  // Sketch3D extension: how far past the edge
+    int                       link_samples{48};
+
     bool             project_from_sketch{false};
     int              project_source_sketch{-1}; // feature index; remapped on delete (orphan -> -1 = Error)
     std::vector<int> project_sketch_entities;   // entity indices of the source; empty = all
@@ -777,6 +786,12 @@ public:
     // "Use": project another sketch (all its entities, or the listed ones) onto `plane`, parent-linked.
     // 3D sketch: points in world coordinates; consumed as a Sweep path.
     int  add_sketch3d(const std::vector<Vec3d>& points, bool smooth, bool closed, const std::string& name);
+    // A 3D sketch that follows edges of bodies[body]: a closed loop of them (offset 0, several edges), or one edge, moved
+    // `offset` across itself in the tangent plane of `face`, away from it (the rim of a surface extension).
+    int  add_edge_curve(int body, const std::vector<int>& edges, int face, double offset, int samples, const std::string& name);
+    // Tie the reference lines a sketch included (construction + fixed) to the edges they came from. Edges of bodies made
+    // after the sketch cannot be followed and stay fixed. Returns how many entities are linked.
+    int  link_included_edges(int sketch_feature);
     // The Sketch3D feature as one wire (polyline, or an interpolated spline). Null + `err` when it
     // cannot be built: fewer than 2 distinct points, or a spline OCCT refuses.
     static TopoDS_Wire build_sketch3d_wire(const CadFeature& f, std::string& err);
@@ -1148,6 +1163,7 @@ private:
     void apply_project(const std::vector<CadBody>& bodies, CadFeature& f, size_t fi) const;
     mutable std::vector<std::string> m_pending_warnings;   // filled by route_feature, flushed by replay_feature
     void apply_project_from_sketch(CadFeature& f, size_t fi) const;
+    void derive_linked(const std::vector<CadBody>& bodies, size_t fi);
     static DatumCoordSys datum_frame(const std::vector<CadBody>& bodies, const CadFeature& f);
     void apply_mate(std::vector<CadBody>& bodies, const CadFeature& f) const;
     void detect_mate_conflicts();   // refills mate_conflicts from the feature list alone

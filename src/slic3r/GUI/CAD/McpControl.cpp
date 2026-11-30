@@ -2923,52 +2923,12 @@ bool stitch_last_into(CadDocument& doc, int body, double tol)
 // tangent plane (away from the face) is taken, and a ruled loft joins the edge to its copy moved `dist` along those directions.
 // That is the tangent continuation of the sheet (a cylinder's rim goes on as a cylinder, a cone's as its straight generators), built
 // from two 3D sketches and a surface loft, so it stays an editable history.
-json extend_curved(DesignPanel* panel, CadDocument& doc, int body, const TopoDS_Edge& e, const json& params, double dist)
+json extend_curved(DesignPanel* panel, CadDocument& doc, int body, const TopoDS_Edge&, const json& params, double dist)
 {
-    const TopoDS_Shape sh = doc.bodies[body].shape;
-    TopoDS_Face fc;
-    if (params.contains("face")) fc = GeometryEngine::face_by_index(sh, params["face"].get<int>());
-    else {
-        TopTools_IndexedDataMapOfShapeListOfShape anc;
-        TopExp::MapShapesAndAncestors(sh, TopAbs_EDGE, TopAbs_FACE, anc);
-        const int ix = anc.FindIndex(e);
-        if (ix == 0) throw std::runtime_error("surface_extend: the edge is not part of that body");
-        const TopTools_ListOfShape& l = anc.FindFromIndex(ix);
-        if (l.Extent() != 1) throw std::runtime_error("surface_extend: the edge is shared by several faces, so it is not a free edge (pass 'face' to say which side)");
-        fc = TopoDS::Face(l.First());
-    }
-    if (fc.IsNull()) throw std::runtime_error("surface_extend: no such face");
-    BRepAdaptor_Curve cv(e);
-    BRepAdaptor_Surface bs(fc);
-    const Handle(Geom_Surface) gs = BRep_Tool::Surface(fc);
-    const bool closed = cv.IsClosed();
-    const int n = std::max(8, std::min(400, params.value("samples", 48)));
-    const double u0 = cv.FirstParameter(), u1 = cv.LastParameter();
-    const int cnt = closed ? n : n + 1;
-    std::vector<Vec3d> P, D;
-    for (int i = 0; i < cnt; ++i) {
-        gp_Pnt p; gp_Vec tv;
-        cv.D1(u0 + (u1 - u0) * i / double(n), p, tv);
-        GeomAPI_ProjectPointOnSurf pr(p, gs);
-        if (pr.NbPoints() < 1) throw std::runtime_error("surface_extend: the edge does not lie on its face's surface");
-        double su, sv; pr.LowerDistanceParameters(su, sv);
-        gp_Pnt sp; gp_Vec du, dv; bs.D1(su, sv, sp, du, dv);
-        const gp_Vec nrm = du.Crossed(dv);
-        if (nrm.Magnitude() < 1e-12 || tv.Magnitude() < 1e-12) throw std::runtime_error("surface_extend: the surface is degenerate at the edge (a cone's apex?)");
-        const Vec3d nv = Vec3d(nrm.X(), nrm.Y(), nrm.Z()).normalized(), tt = Vec3d(tv.X(), tv.Y(), tv.Z()).normalized();
-        const Vec3d d = nv.cross(tt);
-        if (d.norm() < 1e-9) throw std::runtime_error("surface_extend: the edge runs along the surface normal");
-        P.emplace_back(p.X(), p.Y(), p.Z()); D.push_back(d.normalized());
-    }
-    const Vec3d c = GeometryEngine::face_centroid_world(fc);
-    double s = 0; for (size_t i = 0; i < P.size(); ++i) s += D[i].dot(P[i] - c);
-    if (std::abs(s) < 1e-9) throw std::runtime_error("surface_extend: cannot tell which way is out of the face from this edge");
-    const double sg = s > 0 ? 1.0 : -1.0;
-    std::vector<Vec3d> Q;
-    for (size_t i = 0; i < P.size(); ++i) Q.push_back(P[i] + D[i] * (sg * dist));
+    const int edge = params["edge"].get<int>(), face = params.value("face", -1), samples = params.value("samples", 48);
     doc.checkpoint();
-    const int s1 = doc.add_sketch3d(P, true, closed, "Edge");
-    const int s2 = doc.add_sketch3d(Q, true, closed, "Extension edge");
+    const int s1 = doc.add_edge_curve(body, {edge}, face, 0.0, samples, "Edge");
+    const int s2 = doc.add_edge_curve(body, {edge}, face, dist, samples, "Extension edge");
     const int lf = doc.add_surface_loft({s1, s2}, true, "Extension");
     if (!doc.recompute()) {
         const std::string why = doc.error; doc.undo(); doc.error = why; panel->mcp_after_change();
@@ -2993,46 +2953,7 @@ json action_surface_extend(DesignPanel* panel, const json& params)
     const TopoDS_Shape sh = doc.bodies[body].shape;
     const TopoDS_Edge e = GeometryEngine::edge_by_index(sh, params["edge"].get<int>());
     if (e.IsNull()) throw std::runtime_error("no such edge on that body (ids expire when the model rebuilds)");
-    BRepAdaptor_Curve cv(e);
-    if (cv.GetType() != GeomAbs_Line) return extend_curved(panel, doc, body, e, params, dist);   // any other curve: tangent continuation by a ruled loft
-    const gp_Pnt a = cv.Value(cv.FirstParameter()), b = cv.Value(cv.LastParameter());
-    const Vec3d p0(a.X(), a.Y(), a.Z()), p1(b.X(), b.Y(), b.Z());
-    const double len = (p1 - p0).norm();
-    if (len < 1e-9) throw std::runtime_error("the edge has no length");
-    const Vec3d ex = (p1 - p0) / len, mid = 0.5 * (p0 + p1);
-    // the face the sheet is made of: the one asked for, else the planar face whose centroid is nearest the edge
-    TopoDS_Face fc;
-    if (params.contains("face")) fc = GeometryEngine::face_by_index(sh, params["face"].get<int>());
-    else {
-        double best = 1e300;
-        for (int i = 0;; ++i) {
-            const TopoDS_Face f = GeometryEngine::face_by_index(sh, i);
-            if (f.IsNull()) break;
-            if (BRepAdaptor_Surface(f).GetType() != GeomAbs_Plane) continue;
-            const double d = (GeometryEngine::face_centroid_world(f) - mid).norm();
-            if (d < best) { best = d; fc = f; }
-        }
-    }
-    if (fc.IsNull() || BRepAdaptor_Surface(fc).GetType() != GeomAbs_Plane) throw std::runtime_error("surface_extend works on a planar face");
-    const Vec3d n = GeometryEngine::face_normal_world(fc).normalized();
-    Vec3d d = (mid - GeometryEngine::face_centroid_world(fc));
-    d -= ex * d.dot(ex); d -= n * d.dot(n);                // across the edge, in the face's plane, pointing out of the face
-    if (d.norm() < 1e-9) throw std::runtime_error("cannot tell which way is out of the face from this edge (it passes through the face centre)");
-    d.normalize();
-    SketchPlane pl;
-    pl.origin = p0; pl.normal = d; pl.x_axis = ex; pl.y_axis = d.cross(ex);
-    SketchEntity l; l.type = SketchEntity::Type::Line; l.p0 = Vec2d(0, 0); l.p1 = Vec2d(len, 0);
-    doc.checkpoint();
-    const int sk = doc.add_sketch_entities({l}, pl, "Extension edge");
-    const int sw = doc.add_surface_extrude(sk, dist, "Extension");
-    if (!doc.recompute()) {
-        const std::string why = doc.error; doc.undo(); doc.error = why; panel->mcp_after_change();
-        return json{{"ok", false}, {"error", why}};
-    }
-    const bool stitched = params.value("stitch", true) && stitch_last_into(doc, body, params.value("tolerance", 0.05));
-    panel->mcp_after_change();
-    return json{{"ok", true}, {"sketch_index", sk}, {"feature_index", sw}, {"stitched", stitched}, {"bodies", int(doc.bodies.size())},
-                {"direction", json::array({d.x(), d.y(), d.z()})}, {"error", doc.error}};
+    return extend_curved(panel, doc, body, e, params, dist);   // two 3D sketches that follow the edge, and a ruled loft between them
 }
 
 // {body?, edges:[ids], samples=48, stitch=true, tolerance=0.05} -- close a hole: the edges that bound it (a closed loop, any order)
@@ -3045,38 +2966,15 @@ json action_surface_patch(DesignPanel* panel, const json& params)
     int body = target_body_arg(params, doc);
     if (body < 0) body = int(doc.bodies.size()) - 1;   // omitted: the last one
     if (body < 0 || body >= int(doc.bodies.size())) throw std::runtime_error("no such body");
-    const int samples = std::max(2, std::min(400, params.value("samples", 48)));
-    std::vector<std::vector<Vec3d>> chains;
+    std::vector<int> edges;
     for (const auto& id : params["edges"]) {
-        const TopoDS_Edge e = GeometryEngine::edge_by_index(doc.bodies[body].shape, id.get<int>());
-        if (e.IsNull()) throw std::runtime_error("no such edge " + std::to_string(id.get<int>()) + " (ids expire when the model rebuilds)");
-        BRepAdaptor_Curve cv(e);
-        const int n = cv.GetType() == GeomAbs_Line ? 2 : samples;
-        std::vector<Vec3d> c;
-        for (int i = 0; i < n; ++i) {
-            const gp_Pnt q = cv.Value(cv.FirstParameter() + (cv.LastParameter() - cv.FirstParameter()) * i / double(n - 1));
-            c.emplace_back(q.X(), q.Y(), q.Z());
-        }
-        chains.push_back(std::move(c));
+        if (GeometryEngine::edge_by_index(doc.bodies[body].shape, id.get<int>()).IsNull())
+            throw std::runtime_error("no such edge " + std::to_string(id.get<int>()) + " (ids expire when the model rebuilds)");
+        edges.push_back(id.get<int>());
     }
-    // order the edges into one loop by matching ends
-    const double tol = 1e-4;
-    std::vector<Vec3d> loop = chains[0];
-    std::vector<bool> used(chains.size(), false); used[0] = true;
-    for (size_t k = 1; k < chains.size(); ++k) {
-        bool found = false;
-        for (size_t i = 0; i < chains.size() && !found; ++i) {
-            if (used[i]) continue;
-            if ((chains[i].front() - loop.back()).norm() < tol) { loop.insert(loop.end(), chains[i].begin() + 1, chains[i].end()); found = true; }
-            else if ((chains[i].back() - loop.back()).norm() < tol) { loop.insert(loop.end(), chains[i].rbegin() + 1, chains[i].rend()); found = true; }
-            if (found) used[i] = true;
-        }
-        if (!found) throw std::runtime_error("the edges do not chain into one loop");
-    }
-    if ((loop.front() - loop.back()).norm() >= tol) throw std::runtime_error("the edges do not close: a gap remains between the last and the first");
-    loop.pop_back();   // the closed flag joins them
     doc.checkpoint();
-    const int sk = doc.add_sketch3d(loop, false, true, "Patch boundary");
+    // one edge (a closed rim) or several that chain into a loop; the 3D sketch follows them
+    const int sk = doc.add_edge_curve(body, edges, -1, 0.0, params.value("samples", 48), "Patch boundary");
     const int fi = doc.add_surface_fill(sk, "Patch");
     if (!doc.recompute()) {
         const std::string why = doc.error; doc.undo(); doc.error = why; panel->mcp_after_change();

@@ -24,6 +24,8 @@
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopTools_ListOfShape.hxx>
 #include <tuple>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
@@ -5401,10 +5403,215 @@ int CadDocument::variables_from_csv(const std::string& csv, std::string& err)
     return taken;
 }
 
+// The points of an edge, or of the same edge moved across itself (see add_edge_curve).
+static std::vector<Vec3d> edge_curve_points(const TopoDS_Shape& body, const CadFeature& f, bool& closed)
+{
+    std::vector<TopoDS_Edge> edges;
+    for (int id : f.link_edge) {
+        const TopoDS_Edge e = GeometryEngine::edge_by_index(body, id);
+        if (e.IsNull()) throw std::runtime_error(format(_u8L("%1%: an edge it follows no longer exists"), f.name));
+        edges.push_back(e);
+    }
+    auto sample = [&](const TopoDS_Edge& e, int n) {
+        BRepAdaptor_Curve c(e);
+        std::vector<Vec3d> out;
+        for (int i = 0; i < n; ++i) {
+            const gp_Pnt p = c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * i / double(n - 1));
+            out.emplace_back(p.X(), p.Y(), p.Z());
+        }
+        return out;
+    };
+    const int samples = std::max(2, std::min(400, f.link_samples));
+    if (edges.size() > 1) {   // a boundary: order the edges into one loop by matching ends
+        std::vector<std::vector<Vec3d>> chains;
+        for (const TopoDS_Edge& e : edges) chains.push_back(sample(e, BRepAdaptor_Curve(e).GetType() == GeomAbs_Line ? 2 : samples));
+        std::vector<Vec3d> loop = chains[0];
+        std::vector<bool> used(chains.size(), false);
+        used[0] = true;
+        const double tol = 1e-4;
+        for (size_t k = 1; k < chains.size(); ++k) {
+            bool found = false;
+            for (size_t i = 0; i < chains.size() && !found; ++i) {
+                if (used[i]) continue;
+                if ((chains[i].front() - loop.back()).norm() < tol) { loop.insert(loop.end(), chains[i].begin() + 1, chains[i].end()); found = true; }
+                else if ((chains[i].back() - loop.back()).norm() < tol) { loop.insert(loop.end(), chains[i].rbegin() + 1, chains[i].rend()); found = true; }
+                if (found) used[i] = true;
+            }
+            if (!found) throw std::runtime_error(_u8L("the edges do not chain into one loop"));
+        }
+        if ((loop.front() - loop.back()).norm() >= tol) throw std::runtime_error(_u8L("the edges do not close: a gap remains between the last and the first"));
+        loop.pop_back();   // the closed flag joins them
+        closed = true;
+        return loop;
+    }
+    if (edges.empty()) throw std::runtime_error(_u8L("no edge to follow"));
+    const TopoDS_Edge& e = edges[0];
+    TopoDS_Face fc;
+    if (f.link_face >= 0) fc = GeometryEngine::face_by_index(body, f.link_face);
+    else {
+        TopTools_IndexedDataMapOfShapeListOfShape anc;
+        TopExp::MapShapesAndAncestors(body, TopAbs_EDGE, TopAbs_FACE, anc);
+        const int ix = anc.FindIndex(e);
+        if (ix != 0 && anc.FindFromIndex(ix).Extent() == 1) fc = TopoDS::Face(anc.FindFromIndex(ix).First());
+    }
+    if (fc.IsNull()) throw std::runtime_error(_u8L("the edge is not a free edge of a face"));
+    BRepAdaptor_Curve cv(e);
+    BRepAdaptor_Surface bs(fc);
+    const Handle(Geom_Surface) gs = BRep_Tool::Surface(fc);
+    closed = cv.IsClosed();
+    const int n = cv.GetType() == GeomAbs_Line ? 1 : std::max(8, samples);
+    const double u0 = cv.FirstParameter(), u1 = cv.LastParameter();
+    std::vector<Vec3d> P, D;
+    for (int i = 0; i < (closed ? n : n + 1); ++i) {
+        gp_Pnt p; gp_Vec tv;
+        cv.D1(u0 + (u1 - u0) * i / double(n), p, tv);
+        P.emplace_back(p.X(), p.Y(), p.Z());
+        if (f.link_offset == 0) continue;
+        GeomAPI_ProjectPointOnSurf pr(p, gs);
+        if (pr.NbPoints() < 1) throw std::runtime_error(_u8L("the edge does not lie on its face's surface"));
+        double su, sv; pr.LowerDistanceParameters(su, sv);
+        gp_Pnt sp; gp_Vec du, dv; bs.D1(su, sv, sp, du, dv);
+        const gp_Vec nrm = du.Crossed(dv);
+        if (nrm.Magnitude() < 1e-12 || tv.Magnitude() < 1e-12) throw std::runtime_error(_u8L("the surface is degenerate at the edge"));
+        const Vec3d across = Vec3d(nrm.X(), nrm.Y(), nrm.Z()).normalized().cross(Vec3d(tv.X(), tv.Y(), tv.Z()).normalized());
+        if (across.norm() < 1e-9) throw std::runtime_error(_u8L("the edge runs along the surface normal"));
+        D.push_back(across.normalized());
+    }
+    if (f.link_offset == 0) return P;
+    const Vec3d centre = GeometryEngine::face_centroid_world(fc);
+    double side = 0;
+    for (size_t i = 0; i < P.size(); ++i) side += D[i].dot(P[i] - centre);
+    if (std::abs(side) < 1e-9) throw std::runtime_error(_u8L("cannot tell which way is out of the face from this edge"));
+    for (size_t i = 0; i < P.size(); ++i) P[i] += D[i] * (side > 0 ? f.link_offset : -f.link_offset);
+    return P;
+}
+
+static bool same_reference(const SketchEntity& a, const SketchEntity& b)
+{
+    auto at = [](const Vec2d& u, const Vec2d& v) { return (u - v).squaredNorm() < 1e-10; };
+    if (a.type != b.type) return false;
+    if (a.type == SketchEntity::Type::Circle) return at(a.center, b.center) && std::abs(a.radius - b.radius) < 1e-5;
+    return (at(a.p0, b.p0) && at(a.p1, b.p1)) || (at(a.p0, b.p1) && at(a.p1, b.p0));
+}
+
+void CadDocument::derive_linked(const std::vector<CadBody>& built, size_t fi)
+{
+    CadFeature& f = features[fi];
+    auto body_of = [&](size_t k) -> const TopoDS_Shape* {
+        const int i = find_body(built, CadFeature::BodyId{ f.link_src[k], f.link_ord[k] });
+        return i < 0 || built[i].shape.IsNull() ? nullptr : &built[i].shape;
+    };
+    const size_t n = std::min({ f.link_src.size(), f.link_ord.size(), f.link_edge.size() });
+    if (f.type == CadFeatureType::Sketch3D) {
+        const TopoDS_Shape* body = n > 0 ? body_of(0) : nullptr;
+        if (body == nullptr) throw std::runtime_error(format(_u8L("%1%: the body it follows is gone"), f.name));
+        f.sk3_points = edge_curve_points(*body, f, f.sk3_closed);
+        return;
+    }
+    bool moved = false;
+    for (size_t k = 0; k < n && k < f.link_was.size(); ++k) {
+        const SketchEntity was = f.link_was[k];
+        int at = -1;
+        for (int i = 0; i < int(f.entities.size()) && at < 0; ++i)
+            if (f.entities[i].construction && same_reference(f.entities[i], was)) at = i;
+        if (at < 0) continue;   // the user deleted that reference line
+        std::vector<SketchEntity> now;
+        if (const TopoDS_Shape* body = body_of(k)) {
+            const TopoDS_Edge e = GeometryEngine::edge_by_index(*body, f.link_edge[k]);
+            if (!e.IsNull()) project_edges_to_entities({ e }, f.plane, /*construction=*/true, now);
+        }
+        // Edge ids can shift when the topology upstream changes: an edge of another shape is not the one that was included.
+        bool ok = now.size() == 1 && now[0].type == was.type;
+        if (ok && was.type == SketchEntity::Type::Line) {
+            const Vec2d a = (was.p1 - was.p0).normalized(), b = (now[0].p1 - now[0].p0).normalized();
+            ok = std::abs(a.x() * b.y() - a.y() * b.x()) < 1e-6;
+            if (ok && a.dot(b) < 0) std::swap(now[0].p0, now[0].p1);
+        }
+        if (!ok) {
+            m_pending_warnings.push_back(format(_u8L("%1%: an included edge can no longer be found; its reference line stays where it was"), f.name));
+            continue;
+        }
+        if (same_reference(now[0], was)) continue;
+        f.entities[at] = f.link_was[k] = now[0];
+        moved = true;
+    }
+    if (moved && !f.entity_constraints.empty() && !solve_sketch_feature(int(fi)))
+        m_pending_warnings.push_back(format(_u8L("%1%: its constraints cannot be met after the included edges moved"), f.name));
+}
+
+int CadDocument::add_edge_curve(int body, const std::vector<int>& edges, int face, double offset, int samples, const std::string& name)
+{
+    if (body < 0 || body >= int(bodies.size())) throw std::runtime_error("no such body");
+    const CadFeature::BodyId id = body_id_of(bodies, body);
+    CadFeature f;
+    f.type = CadFeatureType::Sketch3D;
+    f.name = name;
+    f.link_edge = edges;
+    f.link_src.assign(edges.size(), id.src);
+    f.link_ord.assign(edges.size(), id.ord);
+    f.link_face    = face;
+    f.link_offset  = offset;
+    f.link_samples = samples;
+    f.sk3_points   = edge_curve_points(bodies[body].shape, f, f.sk3_closed);
+    return append_feature(f);
+}
+
+int CadDocument::link_included_edges(int sketch_feature)
+{
+    if (sketch_feature < 0 || sketch_feature >= int(features.size()) || features[sketch_feature].type != CadFeatureType::Sketch) return 0;
+    CadFeature& f = features[sketch_feature];
+    std::vector<int> src, ord, edge;
+    std::vector<SketchEntity> was;
+    // The bodies as they are when the history reaches this sketch: edge ids are looked up again at that point on every rebuild.
+    CadDocument below = *this;
+    below.features.resize(size_t(sketch_feature));
+    below.rollback_index = -1;
+    below.recompute();
+    const std::vector<CadBody>& bodies = below.bodies;
+    for (int i = 0; i < int(f.entities.size()); ++i) {
+        const SketchEntity& ent = f.entities[i];
+        if (!ent.construction || std::none_of(f.entity_constraints.begin(), f.entity_constraints.end(), [i](const SketchEntityConstraintDef& c) {
+                return c.type == SketchConstraintType::Fix && c.ea == i; }))
+            continue;
+        // already linked: keep the link (its edge may be hidden from the final bodies by later features)
+        size_t k = 0;
+        while (k < f.link_was.size() && !same_reference(f.link_was[k], ent)) ++k;
+        if (k < f.link_was.size()) {
+            src.push_back(f.link_src[k]); ord.push_back(f.link_ord[k]); edge.push_back(f.link_edge[k]); was.push_back(ent);
+            continue;
+        }
+        bool found = false;
+        for (int b = 0; b < int(bodies.size()) && !found; ++b) {
+            if (bodies[b].shape.IsNull()) continue;
+            const std::vector<TopoDS_Edge> all = GeometryEngine::edges_of(bodies[b].shape);
+            for (int e = 0; e < int(all.size()) && !found; ++e) {
+                bool in = true;
+                for (const Vec3d& p : GeometryEngine::sample_edge_world(all[e]))
+                    if (std::abs((p - f.plane.origin).dot(f.plane.normal)) > 1e-4) { in = false; break; }
+                if (!in) continue;
+                std::vector<SketchEntity> projected;
+                project_edges_to_entities({ all[e] }, f.plane, true, projected);
+                if (projected.size() != 1 || !same_reference(projected[0], ent)) continue;
+                const CadFeature::BodyId id = body_id_of(bodies, b);
+                src.push_back(id.src); ord.push_back(id.ord); edge.push_back(e); was.push_back(ent);
+                found = true;
+            }
+        }
+    }
+    f.link_src = src; f.link_ord = ord; f.link_edge = edge; f.link_was = was;
+    return int(edge.size());
+}
+
 void CadDocument::replay_feature(size_t fi, std::vector<CadBody>& built)
 {
     CadFeature& f = features[fi];
     if (!f.enabled) return;
+    if (!f.link_edge.empty() && (f.type == CadFeatureType::Sketch || f.type == CadFeatureType::Sketch3D)) {
+        m_pending_warnings.clear();
+        derive_linked(built, fi);
+        for (const std::string& w : m_pending_warnings) feature_warnings.emplace_back(int(fi), w);
+        m_pending_warnings.clear();
+    }
     if (f.type == CadFeatureType::Sketch) return; // consumed by an extrude
     if (f.type == CadFeatureType::Helix)  return; // consumed by Sweep as a path
     if (f.type == CadFeatureType::Sketch3D) {     // no solid, but a curve that cannot be built is an Error now,
