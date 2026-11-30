@@ -5218,9 +5218,14 @@ namespace ProcessLayer
                 {
                     // add tag for processor
                     gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Pause_Print) + "\n";
-                    //! FIXME_in_fw show message during print pause
-                    //if (!pause_print_msg.empty())
-                    //    gcode += "M117 " + pause_print_msg + "\n";
+                    // Show the pause message on the printer's screen. One line only: a line break in it would
+                    // otherwise become G-code of its own.
+                    if (!pause_print_msg.empty() && (config.gcode_flavor.value == gcfKlipper || config.gcode_flavor.value == gcfMarlinFirmware ||
+                                                     config.gcode_flavor.value == gcfMarlinLegacy)) {
+                        std::string msg = pause_print_msg;
+                        std::replace_if(msg.begin(), msg.end(), [](char c) { return c == '\n' || c == '\r' || c == ';'; }, ' ');
+                        gcode += "M117 " + msg + "\n";
+                    }
                     gcode += gcodegen.placeholder_parser_process("machine_pause_gcode", config.machine_pause_gcode, current_extruder_id) + "\n";
                 }
                 else {

@@ -540,12 +540,13 @@
       "feature": "TieRod",
       "mcp": "tie_rod",
       "accepts": [
-        "face_planar"
+        "face_planar",
+        "body_solid"
       ],
       "needs": {
         "bodies": 1
       },
-      "refusal": "Pick the flat end face the rod enters from",
+      "refusal": "Tie rod needs a body or its flat end face",
       "gui": true,
       "action": "btn:tie_rod",
       "icon": "design_hole",

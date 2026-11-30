@@ -275,6 +275,9 @@ private:
     bool tie_rod_ghost(const CadFeature& cand, TriangleMesh& mesh, TriangleMesh& hardware, std::string& err);
     // On commit: one print pause per tie-rod height on the current plate (replacing the ones put there before).
     void tie_rod_set_pauses();
+    void tie_rod_pick_face();
+    int  m_tie_pick_body{-1}, m_tie_pick_face{-1};   // the end face the card will use
+    bool show_tie_rod_guide_for(int feature);   // false when it is not a tie rod
     // Sheet metal: ONE card with a mode (rule / base flange / edge flange / contour flange / hem / unfold / refold).
     void on_add_sheet();
     void open_sheet(int mode);              // the ribbon verbs: preset the mode, check the document, open the card

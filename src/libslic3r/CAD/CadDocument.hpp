@@ -738,6 +738,10 @@ public:
     static TopoDS_Shape tie_rod_void(const CadFeature& f, const TopoDS_Shape& body, double& span);
     // Point `f` at `face` of body number `body`. False (f untouched) unless that is a flat face.
     static bool tie_rod_on_face(CadFeature& f, const TopoDS_Shape& shape, int body, int face);
+    // The end face a tie rod should enter from when the user picked none: the upright flat face along
+    // the longest direction whose pockets and channel lie entirely in the body's material. -1 = no fit.
+    // span_out gets the length along that direction.
+    static int tie_rod_auto_face(const CadFeature& params, const TopoDS_Shape& shape, double* span_out = nullptr);
     // `face` of `body` is the end the rod enters from; it must be upright. Returns the feature index; the caller
     // checkpoints and recomputes.
     int add_tie_rod(int body, int face, const CadFeature& params, const std::string& name);

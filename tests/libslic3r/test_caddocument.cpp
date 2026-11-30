@@ -12184,3 +12184,21 @@ TEST_CASE("tie rod: follows the part and survives save and load", "[CadDocument]
     REQUIRE(loaded.recompute());
     CHECK(loaded.bodies[0].shape.IsNull() == false);
 }
+
+TEST_CASE("tie rod: with no face picked the longest direction is chosen", "[CadDocument][tierod]")
+{
+    using Catch::Approx;
+    const CadFeature f;
+    double span = 0;
+    const Bar along_x(150.0);
+    const int face = CadDocument::tie_rod_auto_face(f, along_x.doc.bodies[0].shape, &span);
+    CHECK((face == along_x.face_towards(Vec3d::UnitX()) || face == along_x.face_towards(-Vec3d::UnitX())));
+    CHECK(span == Approx(150.0));
+
+    const Bar along_y(30.0, 200.0);
+    CadDocument::tie_rod_auto_face(f, along_y.doc.bodies[0].shape, &span);
+    CHECK(span == Approx(200.0));
+
+    CHECK(CadDocument::tie_rod_auto_face(f, Bar(30.0, 30.0).doc.bodies[0].shape) == -1);         // too short
+    CHECK(CadDocument::tie_rod_auto_face(f, Bar(150.0, 30.0, 15.0).doc.bodies[0].shape) == -1);  // too low
+}

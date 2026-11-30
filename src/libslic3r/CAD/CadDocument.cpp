@@ -1685,6 +1685,35 @@ bool CadDocument::tie_rod_on_face(CadFeature& f, const TopoDS_Shape& shape, int 
     return true;
 }
 
+int CadDocument::tie_rod_auto_face(const CadFeature& params, const TopoDS_Shape& shape, double* span_out)
+{
+    if (shape.IsNull()) return -1;
+    auto volume = [](const TopoDS_Shape& s) { GProp_GProps p; BRepGProp::VolumeProperties(s, p); return p.Mass(); };
+    int best = -1, i = 0;
+    double best_span = 0;
+    std::vector<Vec3d> tried;   // one try per direction: the frame only depends on the face normal
+    for (TopExp_Explorer e(shape, TopAbs_FACE); e.More(); e.Next(), ++i) {
+        CadFeature f = params;
+        try {
+            if (!tie_rod_on_face(f, shape, 0, i) || std::abs(f.plane.normal.z()) > 1e-3) continue;
+            const Vec3d n = f.plane.normal.normalized();
+            if (std::any_of(tried.begin(), tried.end(), [&](const Vec3d& t) { return std::abs(t.dot(n)) > 0.9999; })) continue;
+            tried.push_back(n);
+            double span = 0;
+            const TopoDS_Shape cavity = tie_rod_void(f, shape, span);
+            if (span <= best_span + 1e-6) continue;
+            BRepAlgoAPI_Common common(cavity, shape);
+            if (!common.IsDone() || volume(common.Shape()) < 0.999 * volume(cavity)) continue;
+            best = i;
+            best_span = span;
+        } catch (const Standard_Failure&) {
+        } catch (const std::exception&) {
+        }
+    }
+    if (span_out) *span_out = best_span;
+    return best;
+}
+
 std::vector<Vec2d> CadDocument::nut_trap_outline(double af, double x, double y, double slot)
 {
     const double R = af / std::sqrt(3.0);   // circumradius of a regular hexagon with flats af apart

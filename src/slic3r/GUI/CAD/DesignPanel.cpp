@@ -131,10 +131,13 @@
 #include <wx/arrstr.h>
 #include <wx/timer.h>
 #include <wx/weakref.h>
+#include <wx/dcbuffer.h>
 #include <gp_Pnt.hxx>
 #include <TopAbs_ShapeEnum.hxx>
 
 namespace Slic3r { namespace GUI {
+
+static wxString tie_rod_steps();
 
 // Mesh -> B-rep import defaults (see GeometryEngine::mesh_to_brep).
 // Tolerance is a vertex-dedup cell, not a sew tolerance: 10 um is well under any printable
@@ -2690,7 +2693,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
 
     // --- Tie rod (anti-warp: M6 rod, washer and nut sealed inside the part) ---
     {
-        CardModel* c = add_card(m_box_tie, "design_hole", _L("Tie rod"));
+        CardModel* c = add_card(m_box_tie, "design_tie_rod", _L("Tie rod"));
         m_hdr_tie = c->title();
         m_tie_face = c->make_text(_L("(pick an end face)"));
         m_tie_face->SetReference();
@@ -2702,6 +2705,11 @@ DesignPanel::DesignPanel(wxWindow* parent)
             return s;
         };
         const CadFeature d;
+        ToggleField* adv = c->make_check();
+        c->row(_L("Advanced settings"), adv);
+        CardGroup* advanced = c->begin_group();
+        advanced->Show(false);
+        adv->Bind(wxEVT_CHECKBOX, [this, advanced, adv](wxCommandEvent&) { advanced->Show(adv->GetValue()); refresh_preview(); });
         m_tie_floor  = spin(_L("Floor"), d.tr_floor, 0.2, 1000.0);
         m_tie_wall   = spin(_L("End wall"), d.tr_end_wall, 0.4, 1000.0);
         m_tie_xy     = spin(_L("Side clearance"), d.tr_xy, 0.0, 1.0);
@@ -2714,6 +2722,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
         m_tie_shape->SetSelection(d.tr_shape);
         m_tie_shape->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { refresh_preview(); });
         c->row(_L("Channel bottom"), m_tie_shape);
+        c->end_group();
         m_tie_span = c->make_text(wxString::FromUTF8("-"));
         c->row(_L("Span"), m_tie_span);
         m_tie_cut = c->make_text(wxString::FromUTF8("-"));
@@ -2724,8 +2733,8 @@ DesignPanel::DesignPanel(wxWindow* parent)
         c->row(_L("Print pause at"), m_tie_pause);
         c->note(_L("BEFORE PRINTING, assemble the bar: M6 rod, 2 nuts, 2 wide washers (DIN 9021)."));
         c->note(_L("washer-nut ===== rod ===== nut-washer"));
-        c->note(_L("1. Cut the rod to the length above.\n2. Each end: nut first, then washer, flush with the rod end.\n3. Set the distance between the nuts.\n4. Turn both nuts so one corner points down.\n5. Leave it in the printer to warm up."));
-        c->note(_L("AT THE PAUSE (added on commit): lower the bar in as shown, washers against the end walls, and resume."));
+        c->note(tie_rod_steps());
+        c->note(_L("A drawing of these steps opens on Commit to Plate; it is also on the feature's right-click menu."));
     }
 
     // --- Sheet metal (rule, base flange, edge flange, contour flange, hem, unfold, refold) ---
@@ -3230,6 +3239,11 @@ DesignPanel::DesignPanel(wxWindow* parent)
         // Offered where the row's own icon is: on a row with something to frame.
         const bool zoom = can_zoom_to_feature(row);
         if (zoom) menu.Append(id_zoom, _L("Zoom to selection"));
+        if (row < int(m_doc.features.size()) && m_doc.features[row].type == CadFeatureType::TieRod) {
+            const int id_guide = wxWindow::NewControlId();
+            menu.Append(id_guide, _L("Assembly guide"));
+            menu.Bind(wxEVT_MENU, [this, row](wxCommandEvent&) { show_tie_rod_guide_for(row); }, id_guide);
+        }
         menu.AppendSeparator();
         const int id_canvas = wxWindow::NewControlId();
         menu.Append(id_canvas, _L("Draw the tree on the canvas"));
@@ -6293,6 +6307,143 @@ void DesignPanel::on_add_rib()
     refresh_tree();
 }
 
+// The bench instructions, shared by the card and the assembly guide.
+static wxString tie_rod_steps()
+{
+    return _L("1. Cut the rod to the length given.\n"
+              "2. Each end: nut first, then washer, flush with the rod end.\n"
+              "3. Fix each washer with a drop of glue or a bit of tape: nothing else holds it on.\n"
+              "4. Check the distance between the nuts.\n"
+              "5. Turn both nuts so one corner points down.\n"
+              "6. Leave the bar in the printer to warm up.\n"
+              "7. At the print pause lower it in level, washers against the end walls, and resume.");
+}
+
+// A floating drawing of the assembled bar, to keep on screen at the bench.
+static void show_tie_rod_guide(wxWindow* parent, double rod, double gap, double pause_z)
+{
+    static wxWeakRef<wxFrame> open_guide;
+    if (open_guide) open_guide->Destroy();
+    auto* frame = new wxFrame(parent, wxID_ANY, _L("Tie rod assembly guide"), wxDefaultPosition, wxDefaultSize,
+                              wxCAPTION | wxCLOSE_BOX | wxRESIZE_BORDER | wxFRAME_FLOAT_ON_PARENT);
+    open_guide = frame;
+    const int u = frame->FromDIP(10);
+    auto* canvas = new wxPanel(frame, wxID_ANY, wxDefaultPosition, wxSize(76 * u, 24 * u));
+    canvas->SetBackgroundStyle(wxBG_STYLE_PAINT);
+    canvas->Bind(wxEVT_PAINT, [canvas, rod, gap, u](wxPaintEvent&) {
+        wxAutoBufferedPaintDC dc(canvas);
+        dc.SetBackground(wxBrush(wxColour(38, 41, 45)));
+        dc.Clear();
+        dc.SetFont(canvas->GetFont());
+        dc.SetTextForeground(wxColour(232, 232, 232));
+        const double kRod = 6.0, kNutT = 5.0, kNutAc = 11.55, kWasherT = 1.6, kWasherD = 18.0;
+        const double sc = 52.0 * u / rod;                 // px per mm along the rod
+        const double sr = std::min(sc, 0.7 * u);          // px per mm across: long bars stay readable
+        const int x0 = 3 * u, y = 11 * u;
+        auto X = [&](double mm) { return x0 + int(std::lround(mm * sc)); };
+        auto bar = [&](double from, double len, double dia, const wxColour& c) {
+            dc.SetPen(wxPen(c.ChangeLightness(60)));
+            dc.SetBrush(wxBrush(c));
+            const int w = std::max(2, X(from + len) - X(from)), hh = int(std::lround(0.5 * dia * sr));
+            dc.DrawRectangle(X(from), y - hh, w, 2 * hh);
+        };
+        auto dim = [&](double from, double to, int at, const wxString& text) {
+            dc.SetPen(wxPen(wxColour(255, 213, 79)));
+            dc.DrawLine(X(from), at, X(to), at);
+            dc.DrawLine(X(from), at - u / 2, X(from), at + u / 2);
+            dc.DrawLine(X(to), at - u / 2, X(to), at + u / 2);
+            dc.DrawText(text, (X(from) + X(to)) / 2 - dc.GetTextExtent(text).x / 2, at - 2 * u);
+        };
+        dc.DrawText(_L("Side view"), x0, u);
+        bar(0, rod, kRod, wxColour(176, 190, 197));
+        for (const bool far_end : { false, true }) {
+            bar(far_end ? rod - kWasherT - kNutT : kWasherT, kNutT, kNutAc, wxColour(255, 167, 38));
+            bar(far_end ? rod - kWasherT : 0.0, kWasherT, kWasherD, wxColour(239, 83, 80));
+        }
+        dc.SetTextForeground(wxColour(239, 154, 154));
+        dc.DrawText(_L("washer outside"), x0, 3 * u);
+        dc.SetTextForeground(wxColour(255, 204, 128));
+        dc.DrawText(_L("nut inside"), x0 + 12 * u, 3 * u);
+        dc.SetTextForeground(wxColour(255, 213, 79));
+        dim(kWasherT + kNutT, rod - kWasherT - kNutT, y - 4 * u, wxString::Format(_L("%.1f mm between nuts"), gap));
+        dim(0, rod, y + 10 * u, wxString::Format(_L("rod %.1f mm"), rod));
+        // end view: the hexagon with a corner pointing down, two flats upright
+        const int cx = 66 * u;
+        const double e = 0.8 * u;
+        dc.SetTextForeground(wxColour(232, 232, 232));
+        dc.DrawText(_L("End view"), cx - 4 * u, u);
+        dc.SetBrush(*wxTRANSPARENT_BRUSH);
+        dc.SetPen(wxPen(wxColour(239, 83, 80), 2, wxPENSTYLE_SHORT_DASH));
+        dc.DrawCircle(cx, y, int(0.5 * kWasherD * e));
+        wxPoint hex[6];
+        for (int k = 0; k < 6; ++k) {
+            const double t = (90.0 + 60.0 * k) * M_PI / 180.0;
+            hex[k] = wxPoint(cx + int(0.5 * kNutAc * e * std::cos(t)), y + int(0.5 * kNutAc * e * std::sin(t)));
+        }
+        dc.SetPen(wxPen(wxColour(93, 58, 0)));
+        dc.SetBrush(wxBrush(wxColour(255, 167, 38)));
+        dc.DrawPolygon(6, hex);
+        dc.SetBrush(wxBrush(wxColour(176, 190, 197)));
+        dc.DrawCircle(cx, y, int(0.5 * kRod * e));
+        dc.SetTextForeground(wxColour(255, 213, 79));
+        dc.DrawText(_L("corner down"), cx - 5 * u, y + 8 * u);
+    });
+    auto* sizer = new wxBoxSizer(wxVERTICAL);
+    sizer->Add(canvas, 0, wxEXPAND);
+    auto* text = new wxStaticText(frame, wxID_ANY,
+        _L("M6 threaded rod, 2 M6 nuts, 2 wide washers (DIN 9021).") + "\n" + tie_rod_steps() + "\n" +
+        wxString::Format(_L("The print pauses by itself at Z %.1f mm."), pause_z));
+    sizer->Add(text, 0, wxALL, u);
+    frame->SetSizerAndFit(sizer);
+    frame->CentreOnParent();
+    frame->Show();
+}
+
+bool DesignPanel::show_tie_rod_guide_for(int feature)
+{
+    if (feature < 0 || feature >= int(m_doc.features.size())) return false;
+    const CadFeature& f = m_doc.features[size_t(feature)];
+    const int b = f.target_body;
+    if (f.type != CadFeatureType::TieRod || b < 0 || b >= int(m_doc.bodies.size())) return false;
+    // The finished body spans what the body did before the pockets were cut: they are all inside.
+    try {
+        double span = 0;
+        CadDocument::tie_rod_void(f, m_doc.bodies[size_t(b)].shape, span);
+        const auto l = CadDocument::tie_rod_layout(f, span);
+        show_tie_rod_guide(wxGetTopLevelParent(this), l.rod_len, l.nut_gap, l.top_h);
+    } catch (const std::exception& e) {
+        set_status(StatusKind::Error, wxString::FromUTF8(e.what()));
+        return false;
+    }
+    return true;
+}
+
+// The face picked; with a whole body (or the only body) selected, the end of its longest direction.
+void DesignPanel::tie_rod_pick_face()
+{
+    m_tie_pick_body = m_tie_pick_face = -1;
+    const int nb = int(m_doc.bodies.size());
+    const int b  = m_sel_solid_body >= 0 && m_sel_solid_body < nb ? m_sel_solid_body : nb == 1 ? 0 : -1;
+    if (b < 0) return;
+    const TopoDS_Shape& shape = m_doc.bodies[size_t(b)].shape;
+    int face = m_sel_solid_body == b ? m_sel_solid_face : -1;
+    if (m_edit_index < 0) {   // a top or side-sloping face cannot be an end: choose the end for the user
+        CadFeature picked;
+        if (face < 0 || !CadDocument::tie_rod_on_face(picked, shape, b, face) || std::abs(picked.plane.normal.z()) > 1e-3) {
+            CadFeature params;
+            params.tr_floor    = m_tie_floor->GetValue();
+            params.tr_end_wall = m_tie_wall->GetValue();
+            params.tr_xy       = m_tie_xy->GetValue();
+            params.tr_z        = m_tie_z->GetValue();
+            params.tr_relief   = m_tie_relief->GetValue();
+            params.tr_offset   = m_tie_offset->GetValue();
+            params.tr_shape    = m_tie_shape->GetSelection() == 1 ? 1 : 0;
+            face = CadDocument::tie_rod_auto_face(params, shape);
+        }
+    }
+    if (face >= 0) { m_tie_pick_body = b; m_tie_pick_face = face; }
+}
+
 void DesignPanel::tie_rod_sync()
 {
     const CadFeature f = build_candidate(Tool::TieRod);
@@ -6382,6 +6533,9 @@ void DesignPanel::tie_rod_set_pauses()
         info.gcodes.push_back(CustomGCode::Item{ z, CustomGCode::PausePrint, 1, "", message });
     std::sort(info.gcodes.begin(), info.gcodes.end());
     wxGetApp().plater()->update();
+    for (int i = 0; i < int(m_doc.features.size()); ++i)
+        if (m_doc.features[size_t(i)].type == CadFeatureType::TieRod && m_doc.features[size_t(i)].enabled && show_tie_rod_guide_for(i))
+            break;   // ponytail: one drawing; with several rods, the others are on their feature's menu
     if (!heights.empty())
         set_status(StatusKind::Ok, wxString::Format(_L("Print pause for the tie rod added to the plate at Z %.1f mm"), heights.front() - half_layer));
 }
@@ -6390,7 +6544,7 @@ void DesignPanel::on_add_tie_rod()
 {
     const CadFeature f = build_candidate(Tool::TieRod);
     if (f.attach_face < 0) {
-        set_status(StatusKind::Error, _L("Pick the flat end face the rod enters from"));
+        set_status(StatusKind::Error, _L("No direction of this body fits a tie rod: click the end face the rod enters from"));
         return;
     }
     m_feature_counter++;
@@ -7274,7 +7428,12 @@ void DesignPanel::set_status(StatusKind kind, const wxString& body)
         // Only a colour a caller actually chose (the error red, the plane-pick green) is carried
         // over; a neutral line (wxNullColour above) takes the viewport overlay's own text colour,
         // which follows the theme.
-        m_viewport->set_status_text(text, m_status->UseForegroundColour() ? m_status->GetForegroundColour()
+        // The viewport's font has no check, cross or warning sign (they showed as "?"): say it in words.
+        wxString shown = text;
+        if (shown.StartsWith(L"\u2713 ")) shown = shown.Mid(2);
+        else if (shown.StartsWith(L"\u2717 ")) shown = _L("Error") + ": " + shown.Mid(2);
+        else if (shown.StartsWith(L"\u26A0 ")) shown = _L("Warning") + ": " + shown.Mid(2);
+        m_viewport->set_status_text(shown, m_status->UseForegroundColour() ? m_status->GetForegroundColour()
                                                                           : wxNullColour);
     }
 }
@@ -8266,7 +8425,7 @@ const char* DesignPanel::tree_icon_for(CadFeatureType t)
     case CadFeatureType::SmHem:
     case CadFeatureType::SmUnfold:
     case CadFeatureType::SmRefold:       return "design_sheet";
-    case CadFeatureType::TieRod:        return "design_hole";
+    case CadFeatureType::TieRod:        return "design_tie_rod";
     case CadFeatureType::Rib:
     case CadFeatureType::SurfaceExtrude:
     case CadFeatureType::SurfaceRevolve:
@@ -11872,8 +12031,6 @@ CadFeature DesignPanel::build_candidate(Tool t) const
     }
     case Tool::TieRod:
         f.type = CadFeatureType::TieRod;
-        if (m_sel_solid_face >= 0 && m_sel_solid_body >= 0 && m_sel_solid_body < int(m_doc.bodies.size()))
-            CadDocument::tie_rod_on_face(f, m_doc.bodies[size_t(m_sel_solid_body)].shape, m_sel_solid_body, m_sel_solid_face);
         f.tr_floor    = m_tie_floor->GetValue();
         f.tr_end_wall = m_tie_wall->GetValue();
         f.tr_xy       = m_tie_xy->GetValue();
@@ -11881,6 +12038,9 @@ CadFeature DesignPanel::build_candidate(Tool t) const
         f.tr_relief   = m_tie_relief->GetValue();
         f.tr_offset   = m_tie_offset->GetValue();
         f.tr_shape    = m_tie_shape->GetSelection() == 1 ? 1 : 0;
+        // Chosen by tie_rod_pick_face(): no geometry work here, this also runs while a frame is drawn.
+        if (m_tie_pick_face >= 0 && m_tie_pick_body >= 0 && m_tie_pick_body < int(m_doc.bodies.size()))
+            CadDocument::tie_rod_on_face(f, m_doc.bodies[size_t(m_tie_pick_body)].shape, m_tie_pick_body, m_tie_pick_face);
         break;
     case Tool::Sheet: {
         static const CadFeatureType kTypes[] = { CadFeatureType::SmRule, CadFeatureType::SmBase, CadFeatureType::SmEdgeFlange,
@@ -13666,7 +13826,7 @@ void DesignPanel::refresh_preview()
 {
     if (m_active == Tool::None) { m_viewport->clear_preview(); return; }
     sync_slots();
-    if (m_active == Tool::TieRod) tie_rod_sync();
+    if (m_active == Tool::TieRod) { tie_rod_pick_face(); tie_rod_sync(); }
     {
         const wxString why = missing_reference_text(m_active);
         if (!why.IsEmpty()) {
@@ -14447,7 +14607,8 @@ wxString DesignPanel::missing_reference_text(Tool t) const
         break;
     case Tool::TieRod:
         if (no_body) return need_body;
-        if (!editing && m_sel_solid_face < 0) return _L("Select the end face the rod enters from: click it in the viewport");
+        if (!editing && m_tie_pick_face < 0)
+            return _L("No direction of this body fits a tie rod: click the end face the rod should enter from");
         break;
     case Tool::Rib:
         if (no_body) return need_body;

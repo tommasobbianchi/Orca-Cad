@@ -4643,6 +4643,10 @@ static void attach_print_fixes(json& notes, const json& suggestions, const CadDo
                                      {"x", c.x() - mo.x()}, {"y", c.y() - mo.y()}, {"distance", 0.3}, {"boolean", "union"}, {"body", body}}}});
             }
             if (steps.empty()) { steps = std::move(alt_steps); label = alt_label; short_label.clear(); alt_steps = json::array(); }   // no corner on the bed: only the rounding is left
+        } else if (kind == "warp_tie_rod") {
+            label = "Add a tie rod (M6, sealed inside)";
+            short_label = "Rod";
+            steps.push_back(json{{"method", "tie_rod"}, {"params", {{"body", body}, {"face", n.value("face", -1)}}}});
         } else if (kind == "tight_pair") {
             if (!n.contains("a") || !n.contains("b") || !n.contains("gap_mm")) continue;
             const int a = n["a"].get<int>(), b = n["b"].get<int>();
@@ -5071,6 +5075,19 @@ json action_analyze_printability(DesignPanel* panel, const json& params)
     }
     const bool rot_id = !params.contains("rotate")
         || (jn(params["rotate"], 0) == 0.0 && jn(params["rotate"], 1) == 0.0 && jn(params["rotate"], 2) == 0.0);
+    // A long part at risk of warping can be held flat by a sealed tie rod: offer one where it fits.
+    if (rot_id && std::any_of(notes.begin(), notes.end(), [](const json& n) { return n.value("kind", std::string()) == "warp_risk"; }) &&
+        std::none_of(doc.features.begin(), doc.features.end(), [b](const CadFeature& f) {
+            return f.type == CadFeatureType::TieRod && f.enabled && f.target_body == b; })) {
+        double span = 0;
+        const int face = CadDocument::tie_rod_auto_face(CadFeature(), doc.bodies[size_t(b)].shape, &span);
+        if (face >= 0 && span >= 100.0 && span <= 350.0) {
+            std::ostringstream os;
+            os.imbue(std::locale::classic());
+            os << "Long part (" << std::lround(span) << " mm): a tie rod would hold it flat. An M6 rod with nuts and washers drops in during a print pause";
+            notes.push_back(json{{"kind", "warp_tie_rod"}, {"severity", "warning"}, {"text", os.str()}, {"at", nullptr}, {"face", face}});
+        }
+    }
     attach_print_fixes(notes, suggestions, doc, b, rot_id, params.value("clearance", 0.3), m.bounding_box().min.z());
     int solids = 0;
     for (TopExp_Explorer ex(doc.bodies[b].shape, TopAbs_SOLID); ex.More(); ex.Next()) ++solids;
