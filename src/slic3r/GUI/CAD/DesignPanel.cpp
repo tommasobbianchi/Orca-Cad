@@ -1056,7 +1056,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
                 populate_plane_choices(m_mirror_plane);
                 open_tool(Tool::Mirror);
              }, SHIFT('Z')},
-            {"design_c_coincident", _L("Mate"), _L("Assembly: align two coordinate systems (fastened, planar, revolute, slider, cylindrical)"),
+            {"design_c_coincident", _L("Mate"), _L("Assembly: click the face that moves, then the face it goes onto"),
              [this] {
                  open_tool(Tool::Mate);
              }, 0},
@@ -2990,17 +2990,31 @@ DesignPanel::DesignPanel(wxWindow* parent)
         CardModel* c = add_card(m_box_mate, "design_c_coincident", _L("Mate"));
         m_hdr_mate = c->title();
 
+        m_mate_face_rows = c->begin_group();
+        c->note(_L("Click the face that moves, then the face it goes onto."));
+        c->pick(_L("Move this face"), m_mate_pick[0], m_mate_face_lbl[0], _L("(click a face)"));
+        c->pick(_L("Onto this face"), m_mate_pick[1], m_mate_face_lbl[1], _L("(click a face)"));
+        c->end_group();
+        for (int s = 0; s < 2; ++s)
+            m_mate_pick[s]->Bind(wxEVT_BUTTON, [this, s](wxCommandEvent&) {
+                m_mate_arm = s;
+                m_mate_body[s] = m_mate_face[s] = -1;
+                refresh_preview();   // incomplete again: the ghost goes and the bodies come back to be clicked
+            });
+
         m_mate_kind = c->combo(_L("Kind"));
-        m_mate_kind->Append(_L("Fastened — 6 DOF locked, B driven onto A exactly"));
-        m_mate_kind->Append(_L("Planar — z aligned, offset distance; free in-plane slide"));
-        m_mate_kind->Append(_L("Revolute — axes collinear; free rotation about z"));
-        m_mate_kind->Append(_L("Slider — orientation locked; free axial slide"));
-        m_mate_kind->Append(_L("Cylindrical — axes collinear; free spin + axial slide"));
+        m_mate_kind->Append(_L("Fastened — faces together, locked"));
+        m_mate_kind->Append(_L("Planar — faces parallel, free to slide"));
+        m_mate_kind->Append(_L("Revolute — free to turn"));
+        m_mate_kind->Append(_L("Slider — free to slide, no turning"));
+        m_mate_kind->Append(_L("Cylindrical — free to turn and slide"));
         m_mate_kind->SetSelection(0);
 
         // Populate the CoordSys pickers on open; show "A (fixed)" and "B (moves)" combos.
+        m_mate_cs_rows = c->begin_group();
         m_mate_cs_a = c->combo(_L("A (fixed)"));
         m_mate_cs_b = c->combo(_L("B (moves)"));
+        c->end_group();
 
         m_offset_label = c->make_text(_L("Offset"));
         m_mate_offset = c->make_spin(0.0, -100000.0, 100000.0);
@@ -3010,7 +3024,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
         m_mate_angle = c->make_spin(0.0, -360.0, 360.0);
         c->row_t(m_angle_label, m_mate_angle);
 
-        m_mate_flip = c->check(_L("Flip (oppose z axes)"));
+        m_mate_flip = c->check(_L("Flip (faces against each other)"));
 
         // Retitle offset/angle labels when the kind changes.
         m_mate_kind->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent& e) {
@@ -3987,6 +4001,11 @@ DesignPanel::DesignPanel(wxWindow* parent)
                 refresh_axis_labels();
                 if (m_viewport) m_viewport->set_escalate_on_repick(true);
             }
+        }
+        // Mate card: the face under the click, first the one that moves, then the one it goes onto.
+        if (m_active == Tool::Mate && m_edit_index < 0 && face >= 0) {
+            mate_pick_face(body, face);
+            return;   // the card's own line says what to click next
         }
         // CoordSys tool: a click on a body's FACE is the connector's face (no "Pick Face" button first), and with a pick armed the click
         // fills that reference. Face, edge and body come from the click itself, not from m_sel_solid_*: those lag the click, which is how
@@ -6759,19 +6778,80 @@ void DesignPanel::on_add_helix()
     refresh_tree();
 }
 
-void DesignPanel::on_add_mate()
+bool DesignPanel::mate_uses_faces() const
 {
-    const int sel_a = m_mate_cs_a->GetSelection();
-    const int sel_b = m_mate_cs_b->GetSelection();
-    if (sel_a == wxNOT_FOUND || sel_b == wxNOT_FOUND) {
-        set_status(StatusKind::Warning, _L("Mate needs two coordinate systems — create them first"));
+    // An edit keeps the feature's own coordinate systems; a document that already has two keeps the combos until a face is clicked.
+    return m_edit_index < 0 && (m_mate_face[0] >= 0 || m_mate_face[1] >= 0 || m_mate_cs_a->GetCount() < 2);
+}
+
+std::vector<CadFeature> DesignPanel::mate_face_connectors() const
+{
+    std::vector<CadFeature> out;
+    for (int s : {1, 0}) {
+        CadFeature f;
+        f.type          = CadFeatureType::CoordSys;
+        f.name          = s ? "Mate point (stays)" : "Mate point (moves)";
+        f.coordsys_type = CoordSysType::FaceAndDirection;
+        f.coordsys_body = m_mate_body[s];
+        f.coordsys_face = m_mate_face[s];
+        out.push_back(f);
+    }
+    return out;
+}
+
+void DesignPanel::mate_pick_face(int body, int face)
+{
+    if (m_edit_index >= 0 || body < 0 || face < 0) return;
+    const int s = m_mate_arm >= 0 ? m_mate_arm : (m_mate_face[0] < 0 ? 0 : 1);
+    if (m_mate_face[1 - s] >= 0 && m_mate_body[1 - s] == body) {
+        set_status(StatusKind::Warning, _L("Click a face on the other body"));
         return;
     }
-    const int cs_a = int(reinterpret_cast<intptr_t>(m_mate_cs_a->GetClientData(sel_a)));
-    const int cs_b = int(reinterpret_cast<intptr_t>(m_mate_cs_b->GetClientData(sel_b)));
-    if (cs_a == cs_b) {
-        set_status(StatusKind::Error, _L("Mate: A and B must be different coordinate systems"));
-        return;
+    m_mate_body[s] = body;
+    m_mate_face[s] = face;
+    m_mate_arm = -1;
+    if (m_mate_face[0] >= 0 && m_mate_face[1] >= 0) m_mate_flip->SetValue(true);   // two faces meet looking at each other
+    refresh_preview();
+}
+
+void DesignPanel::mate_sync()
+{
+    std::vector<std::pair<int, int>> lit;
+    for (int s = 0; s < 2; ++s) {
+        const bool set = m_mate_face[s] >= 0;
+        m_mate_face_lbl[s]->SetLabel(set ? wxString::Format(_L("Body %d, face %d"), m_mate_body[s] + 1, m_mate_face[s])
+                                         : wxString(_L("(click a face)")));
+        if (set) lit.emplace_back(m_mate_body[s], m_mate_face[s]);
+    }
+    m_mate_face_rows->Show(m_edit_index < 0);
+    m_mate_cs_rows->Show(!mate_uses_faces());
+    if (m_viewport) m_viewport->set_highlight_faces(lit.size() == 2 ? std::vector<std::pair<int, int>>() : lit);
+}
+
+void DesignPanel::on_add_mate()
+{
+    int cs_a = -1, cs_b = -1;
+    const size_t before = m_doc.features.size();
+    if (mate_uses_faces()) {
+        for (const CadFeature& f : mate_face_connectors()) {
+            const int i = m_doc.add_coordsys(f.coordsys_type, Vec3d::Zero(), f.name);
+            m_doc.features[i] = f;
+        }
+        cs_a = int(before);
+        cs_b = int(before) + 1;
+    } else {
+        const int sel_a = m_mate_cs_a->GetSelection();
+        const int sel_b = m_mate_cs_b->GetSelection();
+        if (sel_a == wxNOT_FOUND || sel_b == wxNOT_FOUND) {
+            set_status(StatusKind::Warning, _L("Click the face that moves, then the face it goes onto"));
+            return;
+        }
+        cs_a = int(reinterpret_cast<intptr_t>(m_mate_cs_a->GetClientData(sel_a)));
+        cs_b = int(reinterpret_cast<intptr_t>(m_mate_cs_b->GetClientData(sel_b)));
+        if (cs_a == cs_b) {
+            set_status(StatusKind::Error, _L("Mate: A and B must be different coordinate systems"));
+            return;
+        }
     }
     m_feature_counter++;
     int idx = m_doc.add_mate(m_mate_kind->GetSelection(), cs_a, cs_b,
@@ -6779,6 +6859,7 @@ void DesignPanel::on_add_mate()
                              m_mate_flip->GetValue(),
                              feature_name(_L("Mate")));
     if (idx < 0) {
+        m_doc.features.erase(m_doc.features.begin() + before, m_doc.features.end());
         set_status(StatusKind::Error, _L("Mate rejected"));
         return;
     }
@@ -12119,10 +12200,15 @@ CadFeature DesignPanel::build_candidate(Tool t) const
     case Tool::Mate: {
         f.type       = CadFeatureType::Mate;
         f.mate_kind  = m_mate_kind->GetSelection();
-        f.mate_cs_a  = m_mate_cs_a->GetSelection() != wxNOT_FOUND
-                           ? int(reinterpret_cast<intptr_t>(m_mate_cs_a->GetClientData(m_mate_cs_a->GetSelection()))) : -1;
-        f.mate_cs_b  = m_mate_cs_b->GetSelection() != wxNOT_FOUND
-                           ? int(reinterpret_cast<intptr_t>(m_mate_cs_b->GetClientData(m_mate_cs_b->GetSelection()))) : -1;
+        if (mate_uses_faces()) {   // the two connectors are appended where these point (preview and Confirm)
+            f.mate_cs_a = int(m_doc.features.size());
+            f.mate_cs_b = f.mate_cs_a + 1;
+        } else {
+            f.mate_cs_a = m_mate_cs_a->GetSelection() != wxNOT_FOUND
+                              ? int(reinterpret_cast<intptr_t>(m_mate_cs_a->GetClientData(m_mate_cs_a->GetSelection()))) : -1;
+            f.mate_cs_b = m_mate_cs_b->GetSelection() != wxNOT_FOUND
+                              ? int(reinterpret_cast<intptr_t>(m_mate_cs_b->GetClientData(m_mate_cs_b->GetSelection()))) : -1;
+        }
         f.mate_offset = m_mate_offset->GetValue();
         f.mate_angle  = m_mate_angle->GetValue();
         f.mate_flip   = m_mate_flip->GetValue();
@@ -13845,6 +13931,7 @@ void DesignPanel::refresh_preview()
     if (m_active == Tool::None) { m_viewport->clear_preview(); return; }
     sync_slots();
     if (m_active == Tool::TieRod) { tie_rod_pick_face(); tie_rod_sync(); }
+    if (m_active == Tool::Mate) mate_sync();
     {
         const wxString why = missing_reference_text(m_active);
         if (!why.IsEmpty()) {
@@ -13889,41 +13976,20 @@ void DesignPanel::refresh_preview()
     }
 
     if (m_active == Tool::Mate) {
-        // A mate produces no NEW geometry, but it MOVES a body — and the moved assembly is
-        // exactly the ghost worth showing. This branch used to clear the preview outright,
-        // saying a mate has no 3D ghost; the kernel had no such opinion (preview() routes a
-        // Mate candidate through apply_mate on a throwaway copy), so that one line was the
-        // whole of gap G3. The card's own gate stays: Confirm is disabled when <2 CoordSys
-        // exist or when A == B, because neither of those is a kernel error, only an unfinished
-        // form, and the kernel's message for them would be worse than these.
-        const bool has_two = m_mate_cs_a && m_mate_cs_a->GetCount() >= 2;
-        const int sel_a = has_two ? m_mate_cs_a->GetSelection() : wxNOT_FOUND;
-        const int sel_b = has_two ? m_mate_cs_b->GetSelection() : wxNOT_FOUND;
-        const bool same = has_two && sel_a != wxNOT_FOUND && sel_b != wxNOT_FOUND && sel_a == sel_b;
-        bool ok = has_two && !same;
-        if (!has_two) {
-            m_viewport->clear_preview();
-            m_viewport->set_body_hidden(false);   // the ghost replaced them; give them back
-            set_status(StatusKind::Warning, _L("Mate needs two coordinate systems — create them first"));
-        } else if (same) {
-            m_viewport->clear_preview();
-            m_viewport->set_body_hidden(false);
-            set_status(StatusKind::Error, _L("Mate: A and B must be different coordinate systems"));
-        } else {
-            sync_body_xform();   // same reason as the solid path below: drop stale per-body poses
-            const int cs_a = int(reinterpret_cast<intptr_t>(m_mate_cs_a->GetClientData(sel_a)));
-            const int cs_b = int(reinterpret_cast<intptr_t>(m_mate_cs_b->GetClientData(sel_b)));
-            std::string err;
-            ok = show_mate_ghost(m_mate_kind ? m_mate_kind->GetSelection() : 0, cs_a, cs_b,
-                                 m_mate_offset ? m_mate_offset->GetValue() : 0.0,
-                                 m_mate_angle  ? m_mate_angle->GetValue()  : 0.0,
-                                 m_mate_flip   && m_mate_flip->GetValue(), err);
-            if (ok) {
-                set_status(StatusKind::Ok, _L("Mate ready"));
-            } else {
-                set_status(StatusKind::Error, wxString::Format(_L("Invalid: %s"), kernel_error_text(err)));
-            }
-        }
+        // A mate makes no new geometry but MOVES a body, and the moved assembly is the ghost. The gate above already
+        // refused an unfinished card.
+        sync_body_xform();   // same reason as the solid path below: drop stale per-body poses
+        const CadFeature c = build_candidate(Tool::Mate);
+        const size_t before = m_doc.features.size();
+        if (mate_uses_faces())   // the ghost needs the connectors in the document for the length of this call
+            for (const CadFeature& f : mate_face_connectors()) m_doc.features.push_back(f);
+        std::string err;
+        const bool ok = show_mate_ghost(c.mate_kind, c.mate_cs_a, c.mate_cs_b, c.mate_offset, c.mate_angle, c.mate_flip, err);
+        m_doc.features.erase(m_doc.features.begin() + before, m_doc.features.end());
+        if (ok)
+            set_status(StatusKind::Ok, _L("Mate ready — Confirm, or change Kind, Offset or Angle"));
+        else
+            set_status(StatusKind::Error, wxString::Format(_L("Invalid: %s"), kernel_error_text(err)));
         m_candidate_ok = ok;
         update_confirm_button();
         m_status->Refresh();
@@ -14144,6 +14210,13 @@ void DesignPanel::open_tool(Tool t)
         }
         if (keep_a < 0 && m_mate_cs_a->GetCount() > 0) m_mate_cs_a->SetSelection(0);
         if (keep_b < 0 && m_mate_cs_b->GetCount() > 0) m_mate_cs_b->SetSelection(0);
+        m_mate_arm = -1;
+        m_mate_body[0] = m_mate_body[1] = m_mate_face[0] = m_mate_face[1] = -1;
+        if (m_edit_index < 0 && m_sel_solid_face >= 0 && m_sel_solid_body >= 0) {
+            m_mate_body[0] = m_sel_solid_body;
+            m_mate_face[0] = m_sel_solid_face;
+        }
+        mate_sync();
     }
 
     // a fresh Revolve starts on the one reference still open: the axis, when the sketch holds no lone centerline to take
@@ -14332,6 +14405,7 @@ void DesignPanel::open_tool(Tool t)
 
 void DesignPanel::close_tool()
 {
+    if (m_active == Tool::Mate && m_viewport) m_viewport->set_highlight_faces({});
     m_active = Tool::None;
     update_cs_snap_markers();
     set_active_tool_btn(nullptr);   // clear the active-tool teal highlight
@@ -14663,8 +14737,12 @@ wxString DesignPanel::missing_reference_text(Tool t) const
             return _L("Pick the face the coordinate system sits on");
         break;
     case Tool::Mate:
-        if (m_mate_cs_a == nullptr || m_mate_cs_a->GetCount() < 2) return _L("A mate needs two coordinate systems — create them first");
-        if (m_mate_cs_a->GetSelection() == m_mate_cs_b->GetSelection()) return _L("Select two different coordinate systems for A and B");
+        if (m_mate_cs_a == nullptr) break;
+        if (mate_uses_faces()) {
+            if (m_mate_face[0] < 0) return _L("Click the face that moves");
+            if (m_mate_face[1] < 0) return _L("Click the face it goes onto");
+        } else if (m_mate_cs_a->GetSelection() == m_mate_cs_b->GetSelection())
+            return _L("Select two different coordinate systems for A and B");
         break;
     case Tool::Sheet: {
         const int mode = m_sheet_mode != nullptr ? m_sheet_mode->GetSelection() : 0;

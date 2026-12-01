@@ -968,6 +968,18 @@ private:
     NumField* m_mate_offset{nullptr};
     NumField* m_mate_angle{nullptr};
     ToggleField*         m_mate_flip{nullptr};
+    // Mate by two clicked faces: [0] the face that moves, [1] the face it goes onto. Confirm makes the two coordinate systems.
+    ButtonField*         m_mate_pick[2]{nullptr, nullptr};
+    CardText*            m_mate_face_lbl[2]{nullptr, nullptr};
+    CardGroup*           m_mate_face_rows{nullptr};
+    CardGroup*           m_mate_cs_rows{nullptr};
+    int                  m_mate_body[2]{-1, -1};
+    int                  m_mate_face[2]{-1, -1};
+    int                  m_mate_arm{-1};   // the slot a pick button re-armed; -1 = the first empty one
+    bool                 mate_uses_faces() const;
+    std::vector<CadFeature> mate_face_connectors() const;   // {onto (A, stays), moves (B)}
+    void                 mate_pick_face(int body, int face);
+    void                 mate_sync();
     CardText*     m_offset_label{nullptr};
     CardText*     m_angle_label{nullptr};
 

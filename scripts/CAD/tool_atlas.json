@@ -859,11 +859,11 @@
       "needs": {
         "bodies": 2
       },
-      "refusal": "Mate needs two coordinate systems — create them first",
+      "refusal": "Mate needs two bodies",
       "gui": true,
       "action": "fly:placement#2",
       "icon": "design_c_coincident",
-      "hint": "Assembly: align two coordinate systems (fastened, planar, revolute, slider, cylindrical)"
+      "hint": "Assembly: click the face that moves, then the face it goes onto"
     },
     {
       "id": "align",
