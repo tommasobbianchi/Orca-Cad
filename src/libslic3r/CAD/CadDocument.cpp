@@ -1490,8 +1490,7 @@ bool CadDocument::bolt_clearance(const std::string& designation, double& diamete
 }
 
 namespace {
-// M6 threaded rod, nominal. The nuts are a per-feature measurement (tr_nut_*).
-constexpr double kRodD = 6.0;
+// The bar and the plates are per-feature measurements (tr_bar_*, tr_plate_*).
 constexpr double kMinChannel = 10.0, kMinCover = 1.0, kSpanMin = 100.0, kSpanMax = 350.0;
 
 double shape_volume(const TopoDS_Shape& s)
@@ -1522,7 +1521,7 @@ TieRodFrame tie_rod_frame(const CadFeature& f, const TopoDS_Shape& body)
     r.vc = on_face.Y() + f.tr_offset;
     // An earlier rod is a closed cavity in the way: this one stops before it (an L: one rod through the corner, the
     // other up to it). Its own cavity starts exactly one end wall in from this face, so it is not in its own way.
-    const double half = 0.5 * f.tr_nut_w + f.tr_xy, low = r.w0 + f.tr_floor, high = r.w0 + CadDocument::tie_rod_top_h(f);
+    const double half = 0.5 * f.tr_plate_w + f.tr_xy, low = r.w0 + f.tr_floor, high = r.w0 + CadDocument::tie_rod_top_h(f);
     const double own = r.u0 + f.tr_end_wall;
     for (TopExp_Explorer so(body, TopAbs_SOLID); so.More(); so.Next()) {
         const TopoDS_Shell outer = BRepClass3d::OuterShell(TopoDS::Solid(so.Current()));
@@ -1552,18 +1551,6 @@ TopoDS_Wire vw_polygon(double u, double vc, std::initializer_list<std::pair<doub
     return p.Wire();
 }
 
-// A slot `2*half` wide with a half-round bottom centred at height `centre`, open up to `top`.
-TopoDS_Wire round_slot(double u, double vc, double half, double centre, double top)
-{
-    const gp_Pnt right(u, vc + half, centre), low(u, vc, centre - half), left(u, vc - half, centre), tl(u, vc - half, top), tr(u, vc + half, top);
-    BRepBuilderAPI_MakeWire wire;
-    wire.Add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(right, low, left).Value()).Edge());
-    wire.Add(BRepBuilderAPI_MakeEdge(left, tl).Edge());
-    wire.Add(BRepBuilderAPI_MakeEdge(tl, tr).Edge());
-    wire.Add(BRepBuilderAPI_MakeEdge(tr, right).Edge());
-    return wire.Wire();
-}
-
 int shell_count(const TopoDS_Shape& s)
 {
     int n = 0;
@@ -1574,25 +1561,26 @@ int shell_count(const TopoDS_Shape& s)
 
 double CadDocument::tie_rod_top_h(const CadFeature& f)
 {
-    return f.tr_floor + f.tr_nut_h + f.tr_z;
+    return f.tr_floor + std::max(f.tr_plate_h, f.tr_bar_h) + f.tr_z;
 }
 
 CadDocument::TieRodLayout CadDocument::tie_rod_layout(const CadFeature& f, double span)
 {
     if (!(f.tr_floor > 0 && f.tr_end_wall > 0 && f.tr_xy >= 0 && f.tr_xy <= 1 && f.tr_z >= 0 && f.tr_z <= 1 && f.tr_relief >= 0))
         throw std::runtime_error(_u8L("tie rod: floor and end wall must be above 0, clearances between 0 and 1 mm, relief not negative"));
-    if (!(f.tr_nut_w >= 10 && f.tr_nut_w <= 40 && f.tr_nut_h >= 8 && f.tr_nut_h <= 30 && f.tr_nut_t >= 2 && f.tr_nut_t <= 10))
-        throw std::runtime_error(_u8L("tie rod: nut width 10 to 40 mm, height 8 to 30 mm, thickness 2 to 10 mm"));
+    if (!(f.tr_plate_w >= 10 && f.tr_plate_w <= 40 && f.tr_plate_h >= 6 && f.tr_plate_h <= 30 && f.tr_plate_t >= 2 && f.tr_plate_t <= 10))
+        throw std::runtime_error(_u8L("tie bar: plate width 10 to 40 mm, height 6 to 30 mm, thickness 2 to 10 mm"));
+    if (!(f.tr_bar_w >= 4 && f.tr_bar_w <= 20 && f.tr_bar_h >= 4 && f.tr_bar_h <= 20 && f.tr_bar_w + 2.0 * f.tr_xy <= f.tr_plate_w))
+        throw std::runtime_error(_u8L("tie bar: bar width and height 4 to 20 mm, and the bar no wider than the plate"));
     TieRodLayout l;
-    l.pocket_len    = f.tr_relief + f.tr_nut_t + 2.0 * f.tr_xy;
-    l.pocket_width  = f.tr_nut_w + 2.0 * f.tr_xy;
-    l.channel_len   = span - 2.0 * (f.tr_end_wall + l.pocket_len);
-    l.channel_width = kRodD + 2.0 * f.tr_xy;
-    l.rod_len       = span - 2.0 * (f.tr_end_wall + f.tr_xy);
-    l.nut_gap       = l.rod_len - 2.0 * f.tr_nut_t;
-    l.axis_h        = f.tr_floor + 0.5 * f.tr_nut_h;
+    l.pocket_len    = f.tr_relief + f.tr_plate_t + 2.0 * f.tr_xy;
+    l.pocket_width  = f.tr_plate_w + 2.0 * f.tr_xy;
+    l.slot_width    = f.tr_bar_w + 2.0 * f.tr_xy;
+    l.bar_len       = span - 2.0 * (f.tr_end_wall + f.tr_plate_t + 2.0 * f.tr_xy);
+    l.plate_gap     = l.bar_len + 2.0 * f.tr_xy;
+    l.axis_h        = f.tr_floor + 0.5 * std::max(f.tr_plate_h, f.tr_bar_h);
     l.top_h         = tie_rod_top_h(f);
-    if (l.channel_len < kMinChannel - 1e-9)
+    if (l.bar_len < kMinChannel - 1e-9)
         throw std::runtime_error(format(_u8L("tie rod: the part is %1% mm long, too short; end walls and pockets need at least %2% mm"),
                                         float_to_string_decimal_point(span, 1),
                                         float_to_string_decimal_point(2.0 * (f.tr_end_wall + l.pocket_len) + kMinChannel, 1)));
@@ -1608,26 +1596,22 @@ TopoDS_Shape CadDocument::tie_rod_void(const CadFeature& f, const TopoDS_Shape& 
         throw std::runtime_error(format(_u8L("tie rod: the part is %1% mm tall; the sealed pockets need at least %2% mm"),
                                         float_to_string_decimal_point(fr.w1 - fr.w0, 1), float_to_string_decimal_point(l.top_h + kMinCover, 1)));
 
-    const double vc = fr.vc, a = fr.w0 + l.axis_h, top = fr.w0 + l.top_h, bottom = fr.w0 + f.tr_floor;
+    const double vc = fr.vc, top = fr.w0 + l.top_h, bottom = fr.w0 + f.tr_floor;
     auto rect = [vc](double u, double half, double lo, double hi) {
         return vw_polygon(u, vc, { { -half, lo }, { half, lo }, { half, hi }, { -half, hi } });
     };
-    const double wide = 0.5 * l.pocket_width, r = 0.5 * l.channel_width;
+    const double wide = 0.5 * l.pocket_width, slot = 0.5 * l.slot_width;
 
     std::vector<TopoDS_Shape> parts;
     for (const bool far_end : { false, true }) {
-        // Nut pocket against the end wall: the plate nut stands on its floor, its flat face on the wall; open to the pause.
+        // Plate pocket against the end wall: the plate stands on its floor, its flat face on the wall; open to the pause.
         const double ua = far_end ? fr.u1 - f.tr_end_wall - l.pocket_len : fr.u0 + f.tr_end_wall;
         parts.push_back(u_prism(ua, ua + l.pocket_len, rect(ua, wide, bottom, top)));
     }
-    {   // Channel: a slot open up to the pocket roof (the assembled bar is lowered into it), run 0.5 mm into both pockets
+    {   // Bar slot: open up to the pocket roof (the assembled bar is lowered into it), run 0.5 mm into both pockets
         // so the union has no coplanar contact to leave a skin.
         const double ua = fr.u0 + f.tr_end_wall + l.pocket_len - 0.5, ub = fr.u1 - f.tr_end_wall - l.pocket_len + 0.5;
-        if (f.tr_shape == 1) {
-            parts.push_back(u_prism(ua, ub, rect(ua, r, a - r, top)));
-        } else {   // round bottom
-            parts.push_back(u_prism(ua, ub, round_slot(ua, vc, r, a, top)));
-        }
+        parts.push_back(u_prism(ua, ub, rect(ua, slot, bottom, top)));
     }
 
     TopTools_ListOfShape args, tools;
@@ -1647,20 +1631,18 @@ TopoDS_Shape CadDocument::tie_rod_hardware(const CadFeature& f, const TopoDS_Sha
 {
     const TieRodFrame fr = tie_rod_frame(f, body);
     const TieRodLayout l = tie_rod_layout(f, fr.u1 - fr.u0);
-    const double a = fr.w0 + l.axis_h, start = fr.u0 + f.tr_end_wall + f.tr_xy, end = start + l.rod_len;
-    auto cylinder = [&](double u, double d, double len) {
-        return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(u, fr.vc, a), gp_Dir(1, 0, 0)), 0.5 * d, len).Shape();
+    const double bottom = fr.w0 + f.tr_floor, start = fr.u0 + f.tr_end_wall + f.tr_xy, end = fr.u1 - f.tr_end_wall - f.tr_xy;
+    auto block = [&](double ua, double ub, double half_w, double height) {
+        return BRepPrimAPI_MakeBox(gp_Pnt(ua, fr.vc - half_w, bottom), gp_Pnt(ub, fr.vc + half_w, bottom + height)).Shape();
     };
     BRep_Builder builder;
     TopoDS_Compound all;
     builder.MakeCompound(all);
-    builder.Add(all, cylinder(start, kRodD, l.rod_len));
-    const double half_w = 0.5 * f.tr_nut_w, half_h = 0.5 * f.tr_nut_h, t = f.tr_nut_t;
-    for (const double u : { start, end - t }) {
-        const TopoDS_Shape plate = u_prism(u, u + t, vw_polygon(u, fr.vc, { { -half_w, a - half_h }, { half_w, a - half_h },
-                                                                           { half_w, a + half_h }, { -half_w, a + half_h } }));
-        builder.Add(all, BRepAlgoAPI_Cut(plate, cylinder(u, kRodD, t)).Shape());   // threaded onto the rod
-    }
+    const double t = f.tr_plate_t;
+    builder.Add(all, block(start, start + t, 0.5 * f.tr_plate_w, f.tr_plate_h));
+    builder.Add(all, block(end - t, end, 0.5 * f.tr_plate_w, f.tr_plate_h));
+    builder.Add(all, block(start + t + f.tr_xy, end - t - f.tr_xy, 0.5 * f.tr_bar_w, f.tr_bar_h));
+    (void) l;
     return BRepBuilderAPI_Transform(all, fr.to_local.Inverted(), true).Shape();
 }
 

@@ -2691,7 +2691,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     
     }
 
-    // --- Tie rod (anti-warp: M6 rod and two plate nuts sealed inside the part) ---
+    // --- Tie bar (anti-warp: a steel bar and two end plates sealed inside the part) ---
     {
         CardModel* c = add_card(m_box_tie, "design_tie_rod", _L("Tie rod"));
         m_hdr_tie = c->title();
@@ -2716,27 +2716,23 @@ DesignPanel::DesignPanel(wxWindow* parent)
         m_tie_z      = spin(_L("Top clearance"), d.tr_z, 0.0, 1.0);
         m_tie_relief = spin(_L("Tool relief"), d.tr_relief, 0.0, 100.0);
         m_tie_offset = spin(_L("Sideways offset"), d.tr_offset, -1000.0, 1000.0);
-        m_tie_nut_w  = spin(_L("Nut width"), d.tr_nut_w, 10.0, 40.0);
-        m_tie_nut_h  = spin(_L("Nut height"), d.tr_nut_h, 8.0, 30.0);
-        m_tie_nut_t  = spin(_L("Nut thickness"), d.tr_nut_t, 2.0, 10.0);
-        m_tie_shape  = c->make_combo();
-        m_tie_shape->Append(_L("Round"));
-        m_tie_shape->Append(_L("Square"));
-        m_tie_shape->SetSelection(d.tr_shape);
-        m_tie_shape->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { refresh_preview(); });
-        c->row(_L("Channel bottom"), m_tie_shape);
+        m_tie_bar_w    = spin(_L("Bar width"), d.tr_bar_w, 4.0, 20.0);
+        m_tie_bar_h    = spin(_L("Bar height"), d.tr_bar_h, 4.0, 20.0);
+        m_tie_plate_w  = spin(_L("Plate width"), d.tr_plate_w, 10.0, 40.0);
+        m_tie_plate_h  = spin(_L("Plate height"), d.tr_plate_h, 6.0, 30.0);
+        m_tie_plate_t  = spin(_L("Plate thickness"), d.tr_plate_t, 2.0, 10.0);
         c->end_group();
         m_tie_span = c->make_text(wxString::FromUTF8("-"));
         c->row(_L("Span"), m_tie_span);
         m_tie_cut = c->make_text(wxString::FromUTF8("-"));
-        c->row(_L("Cut rod to"), m_tie_cut);
+        c->row(_L("Cut bar to"), m_tie_cut);
         m_tie_gap = c->make_text(wxString::FromUTF8("-"));
-        c->row(_L("Between nuts"), m_tie_gap);
+        c->row(_L("Between plates"), m_tie_gap);
         m_tie_pause = c->make_text(wxString::FromUTF8("-"));
         c->row(_L("Print pause at"), m_tie_pause);
-        c->note(_L("BEFORE PRINTING, assemble the bar: M6 rod and 2 rectangular M6 nuts."));
-        c->note(_L("nut| ===== rod ===== |nut"));
-        c->note(_L("Print the two ends solid (100% infill): the nuts press on them."));
+        c->note(_L("BEFORE PRINTING, cut the steel: one bar and two end plates (see the settings)."));
+        c->note(_L("plate| ===== bar ===== |plate"));
+        c->note(_L("Print the two ends solid (100% infill): the plates press on them."));
         c->note(tie_rod_steps());
         c->note(_L("A drawing of these steps opens on Commit to Plate; it is also on the feature's right-click menu."));
     }
@@ -6333,42 +6329,41 @@ void DesignPanel::on_add_rib()
 // The bench instructions, shared by the card and the assembly guide.
 static wxString tie_rod_steps()
 {
-    return _L("1. Cut the rod to the length given.\n"
-              "2. Screw a rectangular nut on each end until the rod is flush with its outer face.\n"
-              "3. Set both nuts with their long sides parallel (half a turn moves a nut 0.5 mm).\n"
-              "4. Check the distance between the nuts and lock them with thread locker.\n"
-              "5. Lay both nuts on their long side. A nut standing upright sticks up above the pause: the nozzle hits it.\n"
-              "6. Leave the bar in the printer to warm up.\n"
-              "7. At the print pause lower it in level, nuts against the end walls, and resume.");
+    return _L("1. Cut the bar to the length given, square at both ends (a hacksaw and a file are enough).\n"
+              "2. Cut two plates from flat bar, as wide and as thick as set, and as high as the bar.\n"
+              "3. Put the plates against the two ends of the bar and tape the three pieces together: the plates stand on their edge.\n"
+              "4. Check the length over everything and the distance between the plates.\n"
+              "5. Leave the bar in the printer to warm up.\n"
+              "6. At the print pause lower it in level, plates against the end walls, and resume.");
 }
 
 // A floating drawing of the assembled bar, to keep on screen at the bench.
-static void show_tie_rod_guide(wxWindow* parent, const CadFeature& f, double rod, double gap, double pause_z, const wxString& bars)
+static void show_tie_rod_guide(wxWindow* parent, const CadFeature& f, double bar_len, double gap, double pause_z, const wxString& bars)
 {
-    const double nut_w = f.tr_nut_w, nut_h = f.tr_nut_h, nut_t = f.tr_nut_t;
+    const double pl_w = f.tr_plate_w, pl_h = f.tr_plate_h, pl_t = f.tr_plate_t, b_w = f.tr_bar_w, b_h = f.tr_bar_h;
+    const double total = gap + 2.0 * pl_t;
     static wxWeakRef<wxFrame> open_guide;
     if (open_guide) open_guide->Destroy();
-    auto* frame = new wxFrame(parent, wxID_ANY, _L("Tie rod assembly guide"), wxDefaultPosition, wxDefaultSize,
+    auto* frame = new wxFrame(parent, wxID_ANY, _L("Tie bar assembly guide"), wxDefaultPosition, wxDefaultSize,
                               wxCAPTION | wxCLOSE_BOX | wxRESIZE_BORDER | wxFRAME_FLOAT_ON_PARENT);
     open_guide = frame;
     const int u = frame->FromDIP(10);
     auto* canvas = new wxPanel(frame, wxID_ANY, wxDefaultPosition, wxSize(76 * u, 24 * u));
     canvas->SetBackgroundStyle(wxBG_STYLE_PAINT);
-    canvas->Bind(wxEVT_PAINT, [canvas, rod, gap, u, nut_w, nut_h, nut_t](wxPaintEvent&) {
+    canvas->Bind(wxEVT_PAINT, [canvas, bar_len, gap, total, u, pl_w, pl_h, pl_t, b_w, b_h](wxPaintEvent&) {
         wxAutoBufferedPaintDC dc(canvas);
         dc.SetBackground(wxBrush(wxColour(38, 41, 45)));
         dc.Clear();
         dc.SetFont(canvas->GetFont());
         dc.SetTextForeground(wxColour(232, 232, 232));
-        const double kRod = 6.0;
-        const double sc = 52.0 * u / rod;                 // px per mm along the rod
+        const double sc = 52.0 * u / total;               // px per mm along the bar
         const double sr = std::min(sc, 0.7 * u);          // px per mm across: long bars stay readable
         const int x0 = 3 * u, y = 11 * u;
         auto X = [&](double mm) { return x0 + int(std::lround(mm * sc)); };
-        auto bar = [&](double from, double len, double dia, const wxColour& c) {
+        auto block = [&](double from, double len, double height, const wxColour& c) {
             dc.SetPen(wxPen(c.ChangeLightness(60)));
             dc.SetBrush(wxBrush(c));
-            const int w = std::max(2, X(from + len) - X(from)), hh = int(std::lround(0.5 * dia * sr));
+            const int w = std::max(2, X(from + len) - X(from)), hh = int(std::lround(0.5 * height * sr));
             dc.DrawRectangle(X(from), y - hh, w, 2 * hh);
         };
         auto dim = [&](double from, double to, int at, const wxString& text) {
@@ -6379,31 +6374,33 @@ static void show_tie_rod_guide(wxWindow* parent, const CadFeature& f, double rod
             dc.DrawText(text, (X(from) + X(to)) / 2 - dc.GetTextExtent(text).x / 2, at - 2 * u);
         };
         dc.DrawText(_L("Side view"), x0, u);
-        bar(0, rod, kRod, wxColour(176, 190, 197));
+        const double clear = 0.5 * (gap - bar_len);
+        block(pl_t + clear, bar_len, b_h, wxColour(176, 190, 197));
         for (const bool far_end : { false, true })
-            bar(far_end ? rod - nut_t : 0.0, nut_t, nut_h, wxColour(255, 167, 38));
+            block(far_end ? total - pl_t : 0.0, pl_t, pl_h, wxColour(255, 167, 38));
         dc.SetTextForeground(wxColour(255, 204, 128));
-        dc.DrawText(_L("rod flush with the nut's outer face"), x0, 3 * u);
+        dc.DrawText(_L("plates on their edge, against the ends of the bar"), x0, 3 * u);
         dc.SetTextForeground(wxColour(255, 213, 79));
-        dim(nut_t, rod - nut_t, y - 4 * u, wxString::Format(_L("%.1f mm between nuts"), gap));
-        dim(0, rod, y + 10 * u, wxString::Format(_L("rod %.1f mm"), rod));
-        // end view: the plate nut lying on its long side
+        dim(pl_t, total - pl_t, y - 4 * u, wxString::Format(_L("%.1f mm between plates"), gap));
+        dim(pl_t + clear, total - pl_t - clear, y + 6 * u, wxString::Format(_L("bar %.1f mm"), bar_len));
+        dim(0, total, y + 10 * u, wxString::Format(_L("all %.1f mm"), total));
+        // end view: the plate on its edge, the bar in front of it
         const int    cx = 66 * u;
-        const double e = std::min(0.8 * u, 16.0 * u / std::max(nut_w, nut_h));
+        const double e = std::min(0.8 * u, 16.0 * u / std::max(pl_w, pl_h));
         dc.SetTextForeground(wxColour(232, 232, 232));
         dc.DrawText(_L("End view"), cx - 4 * u, u);
         dc.SetPen(wxPen(wxColour(93, 58, 0)));
         dc.SetBrush(wxBrush(wxColour(255, 167, 38)));
-        dc.DrawRectangle(cx - int(0.5 * nut_w * e), y - int(0.5 * nut_h * e), int(nut_w * e), int(nut_h * e));
+        dc.DrawRectangle(cx - int(0.5 * pl_w * e), y - int(0.5 * pl_h * e), int(pl_w * e), int(pl_h * e));
         dc.SetBrush(wxBrush(wxColour(176, 190, 197)));
-        dc.DrawCircle(cx, y, int(0.5 * kRod * e));
+        dc.DrawRectangle(cx - int(0.5 * b_w * e), y - int(0.5 * b_h * e), int(b_w * e), int(b_h * e));
         dc.SetTextForeground(wxColour(255, 213, 79));
-        dc.DrawText(_L("long side flat"), cx - 6 * u, y + 8 * u);
+        dc.DrawText(wxString::Format(_L("plate %g x %g, bar %g x %g"), pl_w, pl_h, b_w, b_h), cx - 8 * u, y + 8 * u);
     });
     auto* sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(canvas, 0, wxEXPAND);
     auto* text = new wxStaticText(frame, wxID_ANY,
-        (bars.empty() ? wxString::Format(_L("M6 threaded rod, 2 rectangular M6 nuts %g x %g x %g mm."), f.tr_nut_w, f.tr_nut_h, f.tr_nut_t) : bars) + "\n" + tie_rod_steps() + "\n" +
+        (bars.empty() ? wxString::Format(_L("Steel bar %g x %g mm, 2 plates %g x %g x %g mm."), f.tr_bar_w, f.tr_bar_h, f.tr_plate_w, f.tr_plate_h, f.tr_plate_t) : bars) + "\n" + tie_rod_steps() + "\n" +
         wxString::Format(_L("The print pauses by itself at Z %.1f mm."), pause_z));
     sizer->Add(text, 0, wxALL, u);
     frame->SetSizerAndFit(sizer);
@@ -6430,12 +6427,12 @@ bool DesignPanel::show_tie_rod_guide_for(int feature)
             double s = 0;
             CadDocument::tie_rod_void(other, m_doc.bodies[size_t(b)].shape, s);
             const auto o = CadDocument::tie_rod_layout(other, s);
-            bars += wxString::Format(_L("\nBar %d: rod %.1f mm, %.1f mm between nuts"), ++n, o.rod_len, o.nut_gap);
+            bars += wxString::Format(_L("\nBar %d: %.1f mm, %.1f mm between plates"), ++n, o.bar_len, o.plate_gap);
         }
         if (n < 2) bars.clear();
-        else bars = wxString::Format(_L("%d bars. Each: M6 threaded rod, 2 rectangular M6 nuts %g x %g x %g mm."), n, f.tr_nut_w, f.tr_nut_h, f.tr_nut_t) + bars +
-                    wxString::Format(_L("\nThe drawing shows the bar of %.1f mm."), l.rod_len);
-        show_tie_rod_guide(wxGetTopLevelParent(this), f, l.rod_len, l.nut_gap, l.top_h, bars);
+        else bars = wxString::Format(_L("%d bars. Each: M6 threaded rod, 2 rectangular M6 nuts %g x %g x %g mm."), n, f.tr_plate_w, f.tr_plate_h, f.tr_plate_t) + bars +
+                    wxString::Format(_L("\nThe drawing shows the bar of %.1f mm."), l.bar_len);
+        show_tie_rod_guide(wxGetTopLevelParent(this), f, l.bar_len, l.plate_gap, l.top_h, bars);
     } catch (const std::exception& e) {
         set_status(StatusKind::Error, wxString::FromUTF8(e.what()));
         return false;
@@ -6461,11 +6458,12 @@ void DesignPanel::tie_rod_pick_face()
             params.tr_xy       = m_tie_xy->GetValue();
             params.tr_z        = m_tie_z->GetValue();
             params.tr_relief   = m_tie_relief->GetValue();
-            params.tr_nut_w    = m_tie_nut_w->GetValue();
-            params.tr_nut_h    = m_tie_nut_h->GetValue();
-            params.tr_nut_t    = m_tie_nut_t->GetValue();
+            params.tr_plate_w    = m_tie_plate_w->GetValue();
+            params.tr_plate_h    = m_tie_plate_h->GetValue();
+            params.tr_plate_t    = m_tie_plate_t->GetValue();
             params.tr_offset   = m_tie_offset->GetValue();
-            params.tr_shape    = m_tie_shape->GetSelection() == 1 ? 1 : 0;
+            params.tr_bar_w    = m_tie_bar_w->GetValue();
+            params.tr_bar_h    = m_tie_bar_h->GetValue();
             face = CadDocument::tie_rod_auto_face(params, shape);
         }
     }
@@ -6483,8 +6481,8 @@ void DesignPanel::tie_rod_sync()
             CadDocument::tie_rod_void(f, m_doc.bodies[size_t(f.target_body)].shape, span);
             const auto l = CadDocument::tie_rod_layout(f, span);
             span_text  = wxString::Format(_L("%.1f mm"), span);
-            cut_text   = wxString::Format(_L("%.1f mm"), l.rod_len);
-            gap_text   = wxString::Format(_L("%.1f mm"), l.nut_gap);
+            cut_text   = wxString::Format(_L("%.1f mm"), l.bar_len);
+            gap_text   = wxString::Format(_L("%.1f mm"), l.plate_gap);
             pause_text = wxString::Format(_L("Z %.1f mm"), l.top_h);
         } catch (const std::exception&) {
             // the preview says what is wrong
@@ -11333,10 +11331,11 @@ void DesignPanel::load_feature_into_dialog(const CadFeature& f)
         m_tie_z->SetValue(f.tr_z);
         m_tie_relief->SetValue(f.tr_relief);
         m_tie_offset->SetValue(f.tr_offset);
-        m_tie_shape->SetSelection(f.tr_shape);
-        m_tie_nut_w->SetValue(f.tr_nut_w);
-        m_tie_nut_h->SetValue(f.tr_nut_h);
-        m_tie_nut_t->SetValue(f.tr_nut_t);
+        m_tie_plate_w->SetValue(f.tr_plate_w);
+        m_tie_plate_h->SetValue(f.tr_plate_h);
+        m_tie_plate_t->SetValue(f.tr_plate_t);
+        m_tie_bar_w->SetValue(f.tr_bar_w);
+        m_tie_bar_h->SetValue(f.tr_bar_h);
         break;
     }
     case CadFeatureType::Rib: {
@@ -12130,10 +12129,11 @@ CadFeature DesignPanel::build_candidate(Tool t) const
         f.tr_z        = m_tie_z->GetValue();
         f.tr_relief   = m_tie_relief->GetValue();
         f.tr_offset   = m_tie_offset->GetValue();
-        f.tr_shape    = m_tie_shape->GetSelection() == 1 ? 1 : 0;
-        f.tr_nut_w    = m_tie_nut_w->GetValue();
-        f.tr_nut_h    = m_tie_nut_h->GetValue();
-        f.tr_nut_t    = m_tie_nut_t->GetValue();
+        f.tr_bar_w    = m_tie_bar_w->GetValue();
+        f.tr_bar_h    = m_tie_bar_h->GetValue();
+        f.tr_plate_w    = m_tie_plate_w->GetValue();
+        f.tr_plate_h    = m_tie_plate_h->GetValue();
+        f.tr_plate_t    = m_tie_plate_t->GetValue();
         // Chosen by tie_rod_pick_face(): no geometry work here, this also runs while a frame is drawn.
         if (m_tie_pick_face >= 0 && m_tie_pick_body >= 0 && m_tie_pick_body < int(m_doc.bodies.size()))
             CadDocument::tie_rod_on_face(f, m_doc.bodies[size_t(m_tie_pick_body)].shape, m_tie_pick_body, m_tie_pick_face);
@@ -12434,10 +12434,11 @@ bool DesignPanel::mcp_card_set(const std::string& key, double v)
     if (key == "tie_z")           return spin(m_tie_z);
     if (key == "tie_relief")      return spin(m_tie_relief);
     if (key == "tie_offset")      return spin(m_tie_offset);
-    if (key == "tie_nut_w")       return spin(m_tie_nut_w);
-    if (key == "tie_nut_h")       return spin(m_tie_nut_h);
-    if (key == "tie_nut_t")       return spin(m_tie_nut_t);
-    if (key == "tie_channel")     { if (!combo(m_tie_shape)) return false; refresh_preview(); return true; }
+    if (key == "tie_plate_w")     return spin(m_tie_plate_w);
+    if (key == "tie_plate_h")     return spin(m_tie_plate_h);
+    if (key == "tie_plate_t")     return spin(m_tie_plate_t);
+    if (key == "tie_bar_w")       return spin(m_tie_bar_w);
+    if (key == "tie_bar_h")       return spin(m_tie_bar_h);
     if (key == "draft_angle")     return spin(m_draft_angle);
     if (key == "add_shell_face")  { if (m_shell_add_btn) { wxCommandEvent e(wxEVT_BUTTON); m_shell_add_btn->GetEventHandler()->ProcessEvent(e); } return true; }
     if (key == "add_delete_face") { if (m_del_face_add_btn) { wxCommandEvent e(wxEVT_BUTTON); m_del_face_add_btn->GetEventHandler()->ProcessEvent(e); } return m_del_face_add_btn != nullptr; }

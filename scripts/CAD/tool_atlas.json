@@ -550,7 +550,7 @@
       "gui": true,
       "action": "btn:tie_rod",
       "icon": "design_hole",
-      "hint": "M6 anti-warp tie rod sealed inside the part: pick the end face it enters from"
+      "hint": "Anti-warp steel tie bar sealed inside the part: pick the end face it enters from"
     },
     {
       "id": "thread",

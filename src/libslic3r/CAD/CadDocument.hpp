@@ -168,21 +168,25 @@ struct CadFeature {
     bool        hole_teardrop{false};      // horizontal bore: pointed (45 deg) top so it prints without support; ignored when the axis is near-vertical
     std::string hole_standard;             // provenance only, e.g. "M6" / "1/4-20"; not used by geometry
 
-    // Anti-warp tie rod (CadFeatureType::TieRod): an M6 rod with a rectangular threaded nut at each end, assembled
-    // before the print and dropped into an open-topped cavity during one short pause. Nuts bear on the end walls, so a
-    // shrinking part loads the rod through them. attach_body / attach_face is the end face the feature was started from;
-    // plane.normal is its outward direction. Span, centre line and floor come from the body, so they follow it.
+    // Anti-warp tie bar (CadFeatureType::TieRod): a steel bar of standard stock with a flat steel plate at each end,
+    // laid in an open-topped cavity during one short print pause. As the part shrinks its end walls squeeze the plates and
+    // the bar, which holds them apart. Plates bear on the end walls, so a shrinking part loads the bar through them.
+    // attach_body / attach_face is the end face the feature was started from; plane.normal is its outward direction.
+    // Span, centre line and floor come from the body, so they follow it. Everything stands on the floor.
     double      tr_floor{1.5};             // solid under the pockets, from the body's lowest point
     double      tr_end_wall{8.0};          // solid cap outside each pocket
     double      tr_xy{0.25};               // clearance per side (and on each hardware length)
-    double      tr_z{0.20};                // clearance above the nuts
-    double      tr_relief{0.0};            // extra pocket length between end wall and nut
-    double      tr_offset{0.0};            // rod axis sideways from the middle of the part
-    int         tr_shape{0};               // channel bottom: 0 = round, 1 = square
-    // The M6 plate nut (a flat rectangular slider nut for aluminium profiles), as measured. It lies on its long side.
-    double      tr_nut_w{20.0};            // across the rod, horizontal
-    double      tr_nut_h{12.0};            // height
-    double      tr_nut_t{4.0};             // thickness, along the rod
+    double      tr_z{0.20};                // clearance above the hardware
+    double      tr_relief{0.0};            // extra pocket length between end wall and plate
+    double      tr_offset{0.0};            // bar axis sideways from the middle of the part
+    int         tr_shape{0};               // unused (was the channel bottom of the threaded-rod version)
+    // The end plate (flat bar stock cut to length), as measured. It stands on its edge: width across, height up.
+    double      tr_plate_w{25.0};          // across the bar, horizontal
+    double      tr_plate_h{10.0};          // height
+    double      tr_plate_t{5.0};           // thickness, along the bar
+    // The bar (square or flat stock cut to length).
+    double      tr_bar_w{10.0};            // across, horizontal
+    double      tr_bar_h{10.0};            // height
 
     // Thread params (helical thread about the plane normal at a positioned point)
     double      thread_radius{5};          // MAJOR (nominal) radius when thread_major_nominal,
@@ -724,12 +728,11 @@ public:
 
     // Tie-rod dimensions for a part `span` long along the rod. Throws (with the reason) when it cannot be built.
     struct TieRodLayout {
-        double pocket_len;    // along the rod, each end
-        double pocket_width;  // nut width + 2 x clearance
-        double channel_len;   // between the two pockets
-        double channel_width;
-        double rod_len;       // rod to cut: its ends flush with the outer face of both nuts
-        double nut_gap;       // between the inner faces of the two nuts: what to set on the assembly
+        double pocket_len;    // along the bar, each end
+        double pocket_width;  // plate width + 2 x clearance
+        double slot_width;    // bar width + 2 x clearance
+        double bar_len;       // bar to cut
+        double plate_gap;     // between the inner faces of the two plates: bar length + the clearance at each end
         double axis_h;        // rod axis above the part's lowest point
         double top_h;         // pocket roof: pause the print here
     };

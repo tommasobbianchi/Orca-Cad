@@ -592,10 +592,11 @@ private:
     NumField*    m_tie_z{nullptr};
     NumField*    m_tie_relief{nullptr};
     NumField*    m_tie_offset{nullptr};
-    NumField*    m_tie_nut_w{nullptr};
-    NumField*    m_tie_nut_h{nullptr};
-    NumField*    m_tie_nut_t{nullptr};
-    ChoiceField* m_tie_shape{nullptr};
+    NumField*    m_tie_plate_w{nullptr};
+    NumField*    m_tie_plate_h{nullptr};
+    NumField*    m_tie_plate_t{nullptr};
+    NumField*    m_tie_bar_w{nullptr};
+    NumField*    m_tie_bar_h{nullptr};
     CardModel*  m_box_sheet{nullptr};
     CardModel*  m_box_project{nullptr};
     CardModel*  m_box_delete_face{nullptr};
