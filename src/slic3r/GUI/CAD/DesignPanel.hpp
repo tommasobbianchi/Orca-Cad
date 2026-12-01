@@ -597,6 +597,7 @@ private:
     NumField*    m_tie_plate_t{nullptr};
     NumField*    m_tie_bar_w{nullptr};
     NumField*    m_tie_bar_h{nullptr};
+    NumField*    m_tie_bar_wall{nullptr};
     CardModel*  m_box_sheet{nullptr};
     CardModel*  m_box_project{nullptr};
     CardModel*  m_box_delete_face{nullptr};

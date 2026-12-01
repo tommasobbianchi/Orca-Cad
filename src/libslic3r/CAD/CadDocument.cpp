@@ -1572,10 +1572,14 @@ CadDocument::TieRodLayout CadDocument::tie_rod_layout(const CadFeature& f, doubl
         throw std::runtime_error(_u8L("tie bar: plate width 10 to 40 mm, height 6 to 30 mm, thickness 2 to 10 mm"));
     if (!(f.tr_bar_w >= 4 && f.tr_bar_w <= 20 && f.tr_bar_h >= 4 && f.tr_bar_h <= 20 && f.tr_bar_w + 2.0 * f.tr_xy <= f.tr_plate_w))
         throw std::runtime_error(_u8L("tie bar: bar width and height 4 to 20 mm, and the bar no wider than the plate"));
+    if (!(f.tr_bar_wall >= 0.8 && f.tr_bar_wall <= 4 && 2.0 * f.tr_bar_wall + 2.0 * f.tr_xy + 2.0 <= f.tr_bar_w && f.tr_bar_wall + f.tr_z + 1.0 <= f.tr_bar_h))
+        throw std::runtime_error(_u8L("tie bar: steel wall 0.8 to 4 mm, and the U must leave room for the plastic rib inside it"));
     TieRodLayout l;
     l.pocket_len    = f.tr_relief + f.tr_plate_t + 2.0 * f.tr_xy;
     l.pocket_width  = f.tr_plate_w + 2.0 * f.tr_xy;
     l.slot_width    = f.tr_bar_w + 2.0 * f.tr_xy;
+    l.groove_w      = f.tr_bar_wall + 2.0 * f.tr_xy;
+    l.rib_top_h     = f.tr_floor + f.tr_bar_h - f.tr_bar_wall - f.tr_z;
     l.bar_len       = span - 2.0 * (f.tr_end_wall + f.tr_plate_t + 2.0 * f.tr_xy);
     l.plate_gap     = l.bar_len + 2.0 * f.tr_xy;
     l.axis_h        = f.tr_floor + 0.5 * std::max(f.tr_plate_h, f.tr_bar_h);
@@ -1608,10 +1612,15 @@ TopoDS_Shape CadDocument::tie_rod_void(const CadFeature& f, const TopoDS_Shape& 
         const double ua = far_end ? fr.u1 - f.tr_end_wall - l.pocket_len : fr.u0 + f.tr_end_wall;
         parts.push_back(u_prism(ua, ua + l.pocket_len, rect(ua, wide, bottom, top)));
     }
-    {   // Bar slot: open up to the pocket roof (the assembled bar is lowered into it), run 0.5 mm into both pockets
-        // so the union has no coplanar contact to leave a skin.
+    {   // The U goes in upside down: two narrow grooves take the legs, a plastic rib stays standing inside the U,
+        // and the web rides in a wide channel above the rib. Everything runs 0.5 mm into both pockets so the
+        // union has no coplanar contact to leave a skin.
         const double ua = fr.u0 + f.tr_end_wall + l.pocket_len - 0.5, ub = fr.u1 - f.tr_end_wall - l.pocket_len + 0.5;
-        parts.push_back(u_prism(ua, ub, rect(ua, slot, bottom, top)));
+        const double rib = fr.w0 + l.rib_top_h;
+        parts.push_back(u_prism(ua, ub, rect(ua, slot, rib, top)));                       // web channel
+        const double in = 0.5 * f.tr_bar_w - f.tr_bar_wall - f.tr_xy, out = 0.5 * f.tr_bar_w + f.tr_xy;
+        for (const double sgn : { -1.0, 1.0 })                                                  // one groove per leg
+            parts.push_back(u_prism(ua, ub, vw_polygon(ua, vc, { { sgn * in, bottom }, { sgn * out, bottom }, { sgn * out, rib + 0.5 }, { sgn * in, rib + 0.5 } })));
     }
 
     TopTools_ListOfShape args, tools;
@@ -1641,7 +1650,14 @@ TopoDS_Shape CadDocument::tie_rod_hardware(const CadFeature& f, const TopoDS_Sha
     const double t = f.tr_plate_t;
     builder.Add(all, block(start, start + t, 0.5 * f.tr_plate_w, f.tr_plate_h));
     builder.Add(all, block(end - t, end, 0.5 * f.tr_plate_w, f.tr_plate_h));
-    builder.Add(all, block(start + t + f.tr_xy, end - t - f.tr_xy, 0.5 * f.tr_bar_w, f.tr_bar_h));
+    const double b0 = start + t + f.tr_xy, b1 = end - t - f.tr_xy, wl = f.tr_bar_wall;
+    auto strip = [&](double v0, double v1, double z0, double z1) {
+        return BRepPrimAPI_MakeBox(gp_Pnt(b0, fr.vc + v0, bottom + z0), gp_Pnt(b1, fr.vc + v1, bottom + z1)).Shape();
+    };
+    const double hw = 0.5 * f.tr_bar_w;   // an inverted U: web on top, a leg down each side
+    builder.Add(all, strip(-hw, hw, f.tr_bar_h - wl, f.tr_bar_h));
+    builder.Add(all, strip(-hw, -hw + wl, 0, f.tr_bar_h - wl));
+    builder.Add(all, strip(hw - wl, hw, 0, f.tr_bar_h - wl));
     (void) l;
     return BRepBuilderAPI_Transform(all, fr.to_local.Inverted(), true).Shape();
 }

@@ -187,6 +187,7 @@ struct CadFeature {
     // The bar (square or flat stock cut to length).
     double      tr_bar_w{10.0};            // across, horizontal
     double      tr_bar_h{10.0};            // height
+    double      tr_bar_wall{1.5};          // steel wall of the inverted U (legs and web)
 
     // Thread params (helical thread about the plane normal at a positioned point)
     double      thread_radius{5};          // MAJOR (nominal) radius when thread_major_nominal,
@@ -732,6 +733,8 @@ public:
         double pocket_width;  // plate width + 2 x clearance
         double slot_width;    // bar width + 2 x clearance
         double bar_len;       // bar to cut
+        double groove_w;      // one leg groove: the steel wall plus the clearance each side
+        double rib_top_h;     // top of the plastic rib that stands inside the U, from the part bottom
         double plate_gap;     // between the inner faces of the two plates: bar length + the clearance at each end
         double axis_h;        // rod axis above the part's lowest point
         double top_h;         // pocket roof: pause the print here

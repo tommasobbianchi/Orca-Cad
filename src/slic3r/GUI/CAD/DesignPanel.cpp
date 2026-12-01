@@ -2718,6 +2718,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
         m_tie_offset = spin(_L("Sideways offset"), d.tr_offset, -1000.0, 1000.0);
         m_tie_bar_w    = spin(_L("Bar width"), d.tr_bar_w, 4.0, 20.0);
         m_tie_bar_h    = spin(_L("Bar height"), d.tr_bar_h, 4.0, 20.0);
+        m_tie_bar_wall = spin(_L("Steel wall"), d.tr_bar_wall, 0.8, 4.0);
         m_tie_plate_w  = spin(_L("Plate width"), d.tr_plate_w, 10.0, 40.0);
         m_tie_plate_h  = spin(_L("Plate height"), d.tr_plate_h, 6.0, 30.0);
         m_tie_plate_t  = spin(_L("Plate thickness"), d.tr_plate_t, 2.0, 10.0);
@@ -6329,7 +6330,7 @@ void DesignPanel::on_add_rib()
 // The bench instructions, shared by the card and the assembly guide.
 static wxString tie_rod_steps()
 {
-    return _L("1. Cut the bar to the length given, square at both ends (a hacksaw and a file are enough).\n"
+    return _L("1. Cut the U-channel to the length given, square at both ends (a hacksaw and a file are enough).\n"
               "2. Cut two plates from flat bar, as wide and as thick as set, and as high as the bar.\n"
               "3. Put the plates against the two ends of the bar and tape the three pieces together: the plates stand on their edge.\n"
               "4. Check the length over everything and the distance between the plates.\n"
@@ -6340,7 +6341,7 @@ static wxString tie_rod_steps()
 // A floating drawing of the assembled bar, to keep on screen at the bench.
 static void show_tie_rod_guide(wxWindow* parent, const CadFeature& f, double bar_len, double gap, double pause_z, const wxString& bars)
 {
-    const double pl_w = f.tr_plate_w, pl_h = f.tr_plate_h, pl_t = f.tr_plate_t, b_w = f.tr_bar_w, b_h = f.tr_bar_h;
+    const double pl_w = f.tr_plate_w, pl_h = f.tr_plate_h, pl_t = f.tr_plate_t, b_w = f.tr_bar_w, b_h = f.tr_bar_h, b_t = f.tr_bar_wall;
     const double total = gap + 2.0 * pl_t;
     static wxWeakRef<wxFrame> open_guide;
     if (open_guide) open_guide->Destroy();
@@ -6350,7 +6351,7 @@ static void show_tie_rod_guide(wxWindow* parent, const CadFeature& f, double bar
     const int u = frame->FromDIP(10);
     auto* canvas = new wxPanel(frame, wxID_ANY, wxDefaultPosition, wxSize(76 * u, 24 * u));
     canvas->SetBackgroundStyle(wxBG_STYLE_PAINT);
-    canvas->Bind(wxEVT_PAINT, [canvas, bar_len, gap, total, u, pl_w, pl_h, pl_t, b_w, b_h](wxPaintEvent&) {
+    canvas->Bind(wxEVT_PAINT, [canvas, bar_len, gap, total, u, pl_w, pl_h, pl_t, b_w, b_h, b_t](wxPaintEvent&) {
         wxAutoBufferedPaintDC dc(canvas);
         dc.SetBackground(wxBrush(wxColour(38, 41, 45)));
         dc.Clear();
@@ -6384,7 +6385,7 @@ static void show_tie_rod_guide(wxWindow* parent, const CadFeature& f, double bar
         dim(pl_t, total - pl_t, y - 4 * u, wxString::Format(_L("%.1f mm between plates"), gap));
         dim(pl_t + clear, total - pl_t - clear, y + 6 * u, wxString::Format(_L("bar %.1f mm"), bar_len));
         dim(0, total, y + 10 * u, wxString::Format(_L("all %.1f mm"), total));
-        // end view: the plate on its edge, the bar in front of it
+        // end view: the plate on its edge, the U-channel in front of it
         const int    cx = 66 * u;
         const double e = std::min(0.8 * u, 16.0 * u / std::max(pl_w, pl_h));
         dc.SetTextForeground(wxColour(232, 232, 232));
@@ -6393,14 +6394,19 @@ static void show_tie_rod_guide(wxWindow* parent, const CadFeature& f, double bar
         dc.SetBrush(wxBrush(wxColour(255, 167, 38)));
         dc.DrawRectangle(cx - int(0.5 * pl_w * e), y - int(0.5 * pl_h * e), int(pl_w * e), int(pl_h * e));
         dc.SetBrush(wxBrush(wxColour(176, 190, 197)));
-        dc.DrawRectangle(cx - int(0.5 * b_w * e), y - int(0.5 * b_h * e), int(b_w * e), int(b_h * e));
+        {   // the U upside down: web on top, a leg down each side, open underneath
+            const int bx = cx - int(0.5 * b_w * e), by = y - int(0.5 * b_h * e), t = std::max(2, int(b_t * e));
+            dc.DrawRectangle(bx, by, int(b_w * e), t);
+            dc.DrawRectangle(bx, by, t, int(b_h * e));
+            dc.DrawRectangle(bx + int(b_w * e) - t, by, t, int(b_h * e));
+        }
         dc.SetTextForeground(wxColour(255, 213, 79));
-        dc.DrawText(wxString::Format(_L("plate %g x %g, bar %g x %g"), pl_w, pl_h, b_w, b_h), cx - 8 * u, y + 8 * u);
+        dc.DrawText(wxString::Format(_L("plate %g x %g, U %g x %g, wall %g"), pl_w, pl_h, b_w, b_h, b_t), cx - 8 * u, y + 8 * u);
     });
     auto* sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(canvas, 0, wxEXPAND);
     auto* text = new wxStaticText(frame, wxID_ANY,
-        (bars.empty() ? wxString::Format(_L("Steel bar %g x %g mm, 2 plates %g x %g x %g mm."), f.tr_bar_w, f.tr_bar_h, f.tr_plate_w, f.tr_plate_h, f.tr_plate_t) : bars) + "\n" + tie_rod_steps() + "\n" +
+        (bars.empty() ? wxString::Format(_L("Steel U-channel %g x %g mm (wall %g), 2 plates %g x %g x %g mm."), f.tr_bar_w, f.tr_bar_h, f.tr_bar_wall, f.tr_plate_w, f.tr_plate_h, f.tr_plate_t) : bars) + "\n" + tie_rod_steps() + "\n" +
         wxString::Format(_L("The print pauses by itself at Z %.1f mm."), pause_z));
     sizer->Add(text, 0, wxALL, u);
     frame->SetSizerAndFit(sizer);
@@ -6464,6 +6470,7 @@ void DesignPanel::tie_rod_pick_face()
             params.tr_offset   = m_tie_offset->GetValue();
             params.tr_bar_w    = m_tie_bar_w->GetValue();
             params.tr_bar_h    = m_tie_bar_h->GetValue();
+            params.tr_bar_wall = m_tie_bar_wall->GetValue();
             face = CadDocument::tie_rod_auto_face(params, shape);
         }
     }
@@ -11336,6 +11343,7 @@ void DesignPanel::load_feature_into_dialog(const CadFeature& f)
         m_tie_plate_t->SetValue(f.tr_plate_t);
         m_tie_bar_w->SetValue(f.tr_bar_w);
         m_tie_bar_h->SetValue(f.tr_bar_h);
+        m_tie_bar_wall->SetValue(f.tr_bar_wall);
         break;
     }
     case CadFeatureType::Rib: {
@@ -12131,6 +12139,7 @@ CadFeature DesignPanel::build_candidate(Tool t) const
         f.tr_offset   = m_tie_offset->GetValue();
         f.tr_bar_w    = m_tie_bar_w->GetValue();
         f.tr_bar_h    = m_tie_bar_h->GetValue();
+        f.tr_bar_wall = m_tie_bar_wall->GetValue();
         f.tr_plate_w    = m_tie_plate_w->GetValue();
         f.tr_plate_h    = m_tie_plate_h->GetValue();
         f.tr_plate_t    = m_tie_plate_t->GetValue();
@@ -12439,6 +12448,7 @@ bool DesignPanel::mcp_card_set(const std::string& key, double v)
     if (key == "tie_plate_t")     return spin(m_tie_plate_t);
     if (key == "tie_bar_w")       return spin(m_tie_bar_w);
     if (key == "tie_bar_h")       return spin(m_tie_bar_h);
+    if (key == "tie_bar_wall")    return spin(m_tie_bar_wall);
     if (key == "draft_angle")     return spin(m_draft_angle);
     if (key == "add_shell_face")  { if (m_shell_add_btn) { wxCommandEvent e(wxEVT_BUTTON); m_shell_add_btn->GetEventHandler()->ProcessEvent(e); } return true; }
     if (key == "add_delete_face") { if (m_del_face_add_btn) { wxCommandEvent e(wxEVT_BUTTON); m_del_face_add_btn->GetEventHandler()->ProcessEvent(e); } return m_del_face_add_btn != nullptr; }

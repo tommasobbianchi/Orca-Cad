@@ -525,14 +525,15 @@ json describe_tools_core()
                       json{{"name", "ent_b"},  {"type", "integer"}, {"description", "second entity index within the sketch"}},
                       json{{"name", "end_b"},  {"type", "integer"}, {"enum", json::array({0, 1})}, {"default", 0}, {"description", "0 = start/p0 side, 1 = end/p1 side"}},
                   })}},
-            json{{"name", "tie_rod"}, {"summary", "Anti-warp tie bar: a steel bar (standard square or flat stock, cut to length) with a flat steel plate on its edge at each end, taped together before printing and dropped into an open-topped cavity in one short pause at pause_height_mm (commit adds the pause to the plate). The plates bear on the end walls (print those solid) and the shrinking part squeezes them against the bar. The bar is centred on the picked end face and runs along its normal to the far side, or stops before an earlier bar (an L takes one in each arm). Meant for 100..350 mm."},
+            json{{"name", "tie_rod"}, {"summary", "Anti-warp tie bar: a steel U-channel (standard stock, cut to length, laid upside down so its legs sit in two narrow grooves) with a flat steel plate on its edge at each end, taped together before printing and dropped into an open-topped cavity in one short pause at pause_height_mm (commit adds the pause to the plate). The plates bear on the end walls (print those solid) and the shrinking part squeezes them against the bar. The bar is centred on the picked end face and runs along its normal to the far side, or stops before an earlier bar (an L takes one in each arm). Meant for 100..350 mm."},
                   {"params", json::array({
                       json{{"name", "face"},         {"type", "integer"}, {"description", "face id of a flat upright end face"}},
                       json{{"name", "body"},         {"type", "integer"}, {"default", -1}, {"description", "body of that face; omit for the last body"}},
                       json{{"name", "floor"},        {"type", "number"}, {"unit", "mm"}, {"default", 1.5}},
                       json{{"name", "end_wall"},     {"type", "number"}, {"unit", "mm"}, {"default", 8}},
                       json{{"name", "bar_width"},    {"type", "number"}, {"unit", "mm"}, {"default", 10}, {"min", 4}, {"max", 20}, {"description", "bar across (horizontal)"}},
-                      json{{"name", "bar_height"},   {"type", "number"}, {"unit", "mm"}, {"default", 10}, {"min", 4}, {"max", 20}},
+                      json{{"name", "bar_height"},   {"type", "number"}, {"unit", "mm"}, {"default", 10}, {"min", 4}, {"max", 20}, {"description", "U-channel height; it goes in upside down (legs down)"}},
+                      json{{"name", "bar_wall"},     {"type", "number"}, {"unit", "mm"}, {"default", 1.5}, {"min", 0.8}, {"max", 4}, {"description", "steel wall of the U; the legs sit in two narrow grooves with a plastic rib between them"}},
                       json{{"name", "plate_width"},  {"type", "number"}, {"unit", "mm"}, {"default", 25}, {"min", 10}, {"max", 40}, {"description", "end plate across (horizontal); it stands on its edge"}},
                       json{{"name", "plate_height"}, {"type", "number"}, {"unit", "mm"}, {"default", 10}, {"min", 6}, {"max", 30}},
                       json{{"name", "plate_thickness"}, {"type", "number"}, {"unit", "mm"}, {"default", 5}, {"min", 2}, {"max", 10}, {"description", "along the bar"}},
@@ -6486,6 +6487,7 @@ json action_tie_rod(DesignPanel* panel, const json& params)
     f.tr_plate_t  = params.value("plate_thickness", f.tr_plate_t);
     f.tr_bar_w    = params.value("bar_width", f.tr_bar_w);
     f.tr_bar_h    = params.value("bar_height", f.tr_bar_h);
+    f.tr_bar_wall = params.value("bar_wall", f.tr_bar_wall);
     const TopoDS_Shape shape = doc.bodies[size_t(body)].shape;   // the part before the cut: the numbers come from it
     doc.checkpoint();
     try {

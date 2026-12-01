@@ -12016,6 +12016,8 @@ TEST_CASE("tie rod: dimensions follow the span", "[CadDocument][tierod]")
         CHECK(l.bar_len == Approx(span - 27.0));       // 8 mm wall + 5.5 mm pocket at each end
         CHECK(l.plate_gap == Approx(span - 26.5));     // the bar plus 0.25 mm at each end
         CHECK(l.axis_h == Approx(6.5));                // 10 mm stock standing on the 1.5 floor
+        CHECK(l.groove_w == Approx(2.0));              // a 1.5 mm steel leg and 0.25 mm each side
+        CHECK(l.rib_top_h == Approx(9.8));             // under the web, with the top clearance
         CHECK(l.top_h == Approx(11.7));
     }
     CadFeature tall;
@@ -12062,13 +12064,21 @@ TEST_CASE("tie rod: sealed pockets and slot at 100, 200 and 350 mm", "[CadDocume
             CHECK(at(13.6, 6, 5));           // past the pocket only the bar slot is left
         }
         const double mid = 0.5 * span;
-        // a slot 10.5 wide, square, open up to the pocket roof
-        CHECK_FALSE(bar.solid_at(mid, 5.2, 5));
-        CHECK(bar.solid_at(mid, 5.3, 5));
-        CHECK_FALSE(bar.solid_at(mid, 5.2, 1.6));
+        // the U upside down: two 2 mm grooves for the legs (3.25..5.25 from the axis), a plastic rib between them
+        // up to 9.8, and a web channel 10.5 wide above the rib, open to the pause
+        for (const double sgn : { -1.0, 1.0 }) {
+            CHECK_FALSE(bar.solid_at(mid, sgn * 4.0, 5));
+            CHECK_FALSE(bar.solid_at(mid, sgn * 5.2, 1.6));
+            CHECK(bar.solid_at(mid, sgn * 5.3, 5));        // beyond the groove
+            CHECK(bar.solid_at(mid, sgn * 3.0, 5));        // the rib
+        }
+        CHECK(bar.solid_at(mid, 0, 5));
+        CHECK(bar.solid_at(mid, 0, 9.7));
+        CHECK_FALSE(bar.solid_at(mid, 0, 10.0));           // the web rides here
         CHECK_FALSE(bar.solid_at(mid, 5.2, 11.6));
+        CHECK(bar.solid_at(mid, 5.3, 11.6));
         CHECK(bar.solid_at(mid, 0, 11.8));
-        CHECK(bar.solid_at(mid, 0, 1.4));
+        CHECK(bar.solid_at(mid, 4.0, 1.4));                // the floor
     }
 }
 
@@ -12100,6 +12110,7 @@ TEST_CASE("tie rod: the assembled bar drops in at the pause", "[CadDocument][tie
         CHECK(z0 == Catch::Approx(1.5));            // everything stands on the floor
         CHECK(z1 == Catch::Approx(11.5));           // 0.2 below the pause, so the nozzle clears it
         CHECK(y1 - y0 == Catch::Approx(25.0));      // the plates are the widest part
+        CHECK(volume(hardware) < 2.0 * 25.0 * 10.0 * 5.0 + (183.5 - 10.0) * (2.0 * 1.5 * 8.5 + 10.0 * 1.5) + 1e-3);   // an open U, not a solid bar
         for (double dz = 0.0; dz <= 20.0; dz += 1.0) {
             gp_Trsf up;
             up.SetTranslation(gp_Vec(0, 0, dz));
@@ -12120,8 +12131,10 @@ TEST_CASE("tie rod: either end, relief and offset", "[CadDocument][tierod]")
     bar.doc.add_tie_rod(0, bar.face_towards(Vec3d(1, 0, 0)), p, "Tie rod");
     REQUIRE(bar.doc.recompute());
     // entering from +X, "sideways" is mirrored: the axis sits at -4 from the middle
-    CHECK_FALSE(bar.solid_at(60, -4, 5));
-    CHECK(bar.solid_at(60, 4, 5));
+    CHECK_FALSE(bar.solid_at(60, -4, 10.5));   // the web channel is open above the rib
+    CHECK(bar.solid_at(60, 4, 10.5));
+    CHECK_FALSE(bar.solid_at(60, -4 + 4.2, 5));   // a leg groove
+    CHECK(bar.solid_at(60, -4, 5));               // the plastic rib inside the U
     CHECK(bar.solid_at(7.9, -4, 5));
     CHECK_FALSE(bar.solid_at(19.3, -12, 5));   // pocket is 11.5 long with the relief
     CHECK(bar.solid_at(19.7, -12, 5));
