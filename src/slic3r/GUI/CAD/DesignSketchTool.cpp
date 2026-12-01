@@ -120,21 +120,18 @@ double DesignSketchTool::px_unit_at(const Camera& cam, const Vec3d& at) const
 
 double DesignSketchTool::px_unit(const Camera& cam) const
 {
+    // Measured ACROSS the view (the camera's right vector) at the plane's origin. Never along an axis of the plane or of the world: in
+    // the view that looks down that axis (Left/Right for X) the baseline shrinks to nothing on screen and every size blows up.
     const Eigen::Matrix4d m = cam.get_projection_matrix().matrix() * cam.get_view_matrix().matrix();
     const std::array<int, 4>& vp = cam.get_viewport();
-    auto to_px = [&](const Vec3d& w, Vec2d& out) {
-        const Eigen::Vector4d c = m * w.homogeneous();
-        if (c.w() < 1e-9) return false;
-        out = Vec2d((c.x() / c.w() * 0.5) * vp[2], (c.y() / c.w() * 0.5) * vp[3]);
-        return true;
-    };
     constexpr double base = 100.0;
-    Vec2d a, b;
-    if (to_px(m_plane.to_world(Vec2d(0, 0)), a) && to_px(m_plane.to_world(Vec2d(base, 0)), b)) {
-        const double px = (b - a).norm();
+    const Vec3d at = m_plane.to_world(Vec2d(0, 0));
+    const Eigen::Vector4d ca = m * at.homogeneous(), cb = m * (at + cam.get_dir_right() * base).homogeneous();
+    if (ca.w() > 1e-9 && cb.w() > 1e-9) {
+        const double px = std::abs(cb.x() / cb.w() - ca.x() / ca.w()) * 0.5 * vp[2];
         if (px > 1e-6) return base / px;
     }
-    return 1.0 / std::max(cam.get_zoom(), 1e-6);   // the plane edge-on or behind the camera: the old estimate
+    return 1.0 / std::max(cam.get_zoom(), 1e-6);   // the plane's origin behind the camera: the old estimate
 }
 
 void DesignSketchTool::begin(const SketchPlane& plane, Mode mode)
