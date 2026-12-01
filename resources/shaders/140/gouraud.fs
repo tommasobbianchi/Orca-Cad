@@ -227,11 +227,18 @@ float shadow_shade()
 }
 
 out vec4 out_color;
+uniform vec2 z_range;
 
 void main()
 {
     if (any(lessThan(clipping_planes_dots, ZERO)))
         discard;
+
+    // Design section view (z_range is finite only then): the inside faces seen through the cut are drawn flat, as its cap.
+    if (!gl_FrontFacing && (z_range.x > -5.0e4 || z_range.y < 5.0e4)) {
+        out_color = vec4(uniform_color.rgb * 0.8, uniform_color.a);
+        return;
+    }
 
     vec4 color;
 	if (use_color_clip_plane) {

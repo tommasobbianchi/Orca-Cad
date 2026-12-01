@@ -1224,6 +1224,8 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType       type,
         glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
     }
 
+    // A section view (finite z range, see gouraud.fs) shows the inside faces as its cap: they must not be culled.
+    disable_cullface = disable_cullface || m_z_range[0] > -5.0e4f || m_z_range[1] < 5.0e4f;
     glsafe(::glCullFace(GL_BACK));
     if (disable_cullface)
         glsafe(::glDisable(GL_CULL_FACE));
