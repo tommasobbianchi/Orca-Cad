@@ -2691,7 +2691,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     
     }
 
-    // --- Tie rod (anti-warp: M6 rod, washer and nut sealed inside the part) ---
+    // --- Tie rod (anti-warp: M6 rod and two plate nuts sealed inside the part) ---
     {
         CardModel* c = add_card(m_box_tie, "design_tie_rod", _L("Tie rod"));
         m_hdr_tie = c->title();
@@ -2716,6 +2716,9 @@ DesignPanel::DesignPanel(wxWindow* parent)
         m_tie_z      = spin(_L("Top clearance"), d.tr_z, 0.0, 1.0);
         m_tie_relief = spin(_L("Tool relief"), d.tr_relief, 0.0, 100.0);
         m_tie_offset = spin(_L("Sideways offset"), d.tr_offset, -1000.0, 1000.0);
+        m_tie_nut_w  = spin(_L("Nut width"), d.tr_nut_w, 10.0, 40.0);
+        m_tie_nut_h  = spin(_L("Nut height"), d.tr_nut_h, 8.0, 30.0);
+        m_tie_nut_t  = spin(_L("Nut thickness"), d.tr_nut_t, 2.0, 10.0);
         m_tie_shape  = c->make_combo();
         m_tie_shape->Append(_L("Round"));
         m_tie_shape->Append(_L("Square"));
@@ -2731,8 +2734,9 @@ DesignPanel::DesignPanel(wxWindow* parent)
         c->row(_L("Between nuts"), m_tie_gap);
         m_tie_pause = c->make_text(wxString::FromUTF8("-"));
         c->row(_L("Print pause at"), m_tie_pause);
-        c->note(_L("BEFORE PRINTING, assemble the bar: M6 rod, 2 nuts, 2 wide washers (DIN 9021)."));
-        c->note(_L("washer-nut ===== rod ===== nut-washer"));
+        c->note(_L("BEFORE PRINTING, assemble the bar: M6 rod and 2 rectangular M6 nuts."));
+        c->note(_L("nut| ===== rod ===== |nut"));
+        c->note(_L("Print the two ends solid (100% infill): the nuts press on them."));
         c->note(tie_rod_steps());
         c->note(_L("A drawing of these steps opens on Commit to Plate; it is also on the feature's right-click menu."));
     }
@@ -6311,17 +6315,18 @@ void DesignPanel::on_add_rib()
 static wxString tie_rod_steps()
 {
     return _L("1. Cut the rod to the length given.\n"
-              "2. Each end: nut first, then washer, flush with the rod end.\n"
-              "3. Fix each washer with a drop of glue or a bit of tape: nothing else holds it on.\n"
-              "4. Check the distance between the nuts.\n"
-              "5. Turn both nuts so one corner points down.\n"
+              "2. Screw a rectangular nut on each end until the rod is flush with its outer face.\n"
+              "3. Set both nuts with their long sides parallel (half a turn moves a nut 0.5 mm).\n"
+              "4. Check the distance between the nuts and lock them with thread locker.\n"
+              "5. Lay both nuts on their long side. A nut standing upright sticks up above the pause: the nozzle hits it.\n"
               "6. Leave the bar in the printer to warm up.\n"
-              "7. At the print pause lower it in level, washers against the end walls, and resume.");
+              "7. At the print pause lower it in level, nuts against the end walls, and resume.");
 }
 
 // A floating drawing of the assembled bar, to keep on screen at the bench.
-static void show_tie_rod_guide(wxWindow* parent, double rod, double gap, double pause_z)
+static void show_tie_rod_guide(wxWindow* parent, const CadFeature& f, double rod, double gap, double pause_z, const wxString& bars)
 {
+    const double nut_w = f.tr_nut_w, nut_h = f.tr_nut_h, nut_t = f.tr_nut_t;
     static wxWeakRef<wxFrame> open_guide;
     if (open_guide) open_guide->Destroy();
     auto* frame = new wxFrame(parent, wxID_ANY, _L("Tie rod assembly guide"), wxDefaultPosition, wxDefaultSize,
@@ -6330,13 +6335,13 @@ static void show_tie_rod_guide(wxWindow* parent, double rod, double gap, double 
     const int u = frame->FromDIP(10);
     auto* canvas = new wxPanel(frame, wxID_ANY, wxDefaultPosition, wxSize(76 * u, 24 * u));
     canvas->SetBackgroundStyle(wxBG_STYLE_PAINT);
-    canvas->Bind(wxEVT_PAINT, [canvas, rod, gap, u](wxPaintEvent&) {
+    canvas->Bind(wxEVT_PAINT, [canvas, rod, gap, u, nut_w, nut_h, nut_t](wxPaintEvent&) {
         wxAutoBufferedPaintDC dc(canvas);
         dc.SetBackground(wxBrush(wxColour(38, 41, 45)));
         dc.Clear();
         dc.SetFont(canvas->GetFont());
         dc.SetTextForeground(wxColour(232, 232, 232));
-        const double kRod = 6.0, kNutT = 5.0, kNutAc = 11.55, kWasherT = 1.6, kWasherD = 18.0;
+        const double kRod = 6.0;
         const double sc = 52.0 * u / rod;                 // px per mm along the rod
         const double sr = std::min(sc, 0.7 * u);          // px per mm across: long bars stay readable
         const int x0 = 3 * u, y = 11 * u;
@@ -6356,42 +6361,30 @@ static void show_tie_rod_guide(wxWindow* parent, double rod, double gap, double 
         };
         dc.DrawText(_L("Side view"), x0, u);
         bar(0, rod, kRod, wxColour(176, 190, 197));
-        for (const bool far_end : { false, true }) {
-            bar(far_end ? rod - kWasherT - kNutT : kWasherT, kNutT, kNutAc, wxColour(255, 167, 38));
-            bar(far_end ? rod - kWasherT : 0.0, kWasherT, kWasherD, wxColour(239, 83, 80));
-        }
-        dc.SetTextForeground(wxColour(239, 154, 154));
-        dc.DrawText(_L("washer outside"), x0, 3 * u);
+        for (const bool far_end : { false, true })
+            bar(far_end ? rod - nut_t : 0.0, nut_t, nut_h, wxColour(255, 167, 38));
         dc.SetTextForeground(wxColour(255, 204, 128));
-        dc.DrawText(_L("nut inside"), x0 + 12 * u, 3 * u);
+        dc.DrawText(_L("rod flush with the nut's outer face"), x0, 3 * u);
         dc.SetTextForeground(wxColour(255, 213, 79));
-        dim(kWasherT + kNutT, rod - kWasherT - kNutT, y - 4 * u, wxString::Format(_L("%.1f mm between nuts"), gap));
+        dim(nut_t, rod - nut_t, y - 4 * u, wxString::Format(_L("%.1f mm between nuts"), gap));
         dim(0, rod, y + 10 * u, wxString::Format(_L("rod %.1f mm"), rod));
-        // end view: the hexagon with a corner pointing down, two flats upright
-        const int cx = 66 * u;
-        const double e = 0.8 * u;
+        // end view: the plate nut lying on its long side
+        const int    cx = 66 * u;
+        const double e = std::min(0.8 * u, 16.0 * u / std::max(nut_w, nut_h));
         dc.SetTextForeground(wxColour(232, 232, 232));
         dc.DrawText(_L("End view"), cx - 4 * u, u);
-        dc.SetBrush(*wxTRANSPARENT_BRUSH);
-        dc.SetPen(wxPen(wxColour(239, 83, 80), 2, wxPENSTYLE_SHORT_DASH));
-        dc.DrawCircle(cx, y, int(0.5 * kWasherD * e));
-        wxPoint hex[6];
-        for (int k = 0; k < 6; ++k) {
-            const double t = (90.0 + 60.0 * k) * M_PI / 180.0;
-            hex[k] = wxPoint(cx + int(0.5 * kNutAc * e * std::cos(t)), y + int(0.5 * kNutAc * e * std::sin(t)));
-        }
         dc.SetPen(wxPen(wxColour(93, 58, 0)));
         dc.SetBrush(wxBrush(wxColour(255, 167, 38)));
-        dc.DrawPolygon(6, hex);
+        dc.DrawRectangle(cx - int(0.5 * nut_w * e), y - int(0.5 * nut_h * e), int(nut_w * e), int(nut_h * e));
         dc.SetBrush(wxBrush(wxColour(176, 190, 197)));
         dc.DrawCircle(cx, y, int(0.5 * kRod * e));
         dc.SetTextForeground(wxColour(255, 213, 79));
-        dc.DrawText(_L("corner down"), cx - 5 * u, y + 8 * u);
+        dc.DrawText(_L("long side flat"), cx - 6 * u, y + 8 * u);
     });
     auto* sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(canvas, 0, wxEXPAND);
     auto* text = new wxStaticText(frame, wxID_ANY,
-        _L("M6 threaded rod, 2 M6 nuts, 2 wide washers (DIN 9021).") + "\n" + tie_rod_steps() + "\n" +
+        (bars.empty() ? wxString::Format(_L("M6 threaded rod, 2 rectangular M6 nuts %g x %g x %g mm."), f.tr_nut_w, f.tr_nut_h, f.tr_nut_t) : bars) + "\n" + tie_rod_steps() + "\n" +
         wxString::Format(_L("The print pauses by itself at Z %.1f mm."), pause_z));
     sizer->Add(text, 0, wxALL, u);
     frame->SetSizerAndFit(sizer);
@@ -6410,7 +6403,20 @@ bool DesignPanel::show_tie_rod_guide_for(int feature)
         double span = 0;
         CadDocument::tie_rod_void(f, m_doc.bodies[size_t(b)].shape, span);
         const auto l = CadDocument::tie_rod_layout(f, span);
-        show_tie_rod_guide(wxGetTopLevelParent(this), l.rod_len, l.nut_gap, l.top_h);
+        // With several rods in this body, list them all: they go in at the same pause.
+        wxString bars;
+        int      n = 0;
+        for (const CadFeature& other : m_doc.features) {
+            if (other.type != CadFeatureType::TieRod || !other.enabled || other.target_body != b) continue;
+            double s = 0;
+            CadDocument::tie_rod_void(other, m_doc.bodies[size_t(b)].shape, s);
+            const auto o = CadDocument::tie_rod_layout(other, s);
+            bars += wxString::Format(_L("\nBar %d: rod %.1f mm, %.1f mm between nuts"), ++n, o.rod_len, o.nut_gap);
+        }
+        if (n < 2) bars.clear();
+        else bars = wxString::Format(_L("%d bars. Each: M6 threaded rod, 2 rectangular M6 nuts %g x %g x %g mm."), n, f.tr_nut_w, f.tr_nut_h, f.tr_nut_t) + bars +
+                    wxString::Format(_L("\nThe drawing shows the bar of %.1f mm."), l.rod_len);
+        show_tie_rod_guide(wxGetTopLevelParent(this), f, l.rod_len, l.nut_gap, l.top_h, bars);
     } catch (const std::exception& e) {
         set_status(StatusKind::Error, wxString::FromUTF8(e.what()));
         return false;
@@ -6436,6 +6442,9 @@ void DesignPanel::tie_rod_pick_face()
             params.tr_xy       = m_tie_xy->GetValue();
             params.tr_z        = m_tie_z->GetValue();
             params.tr_relief   = m_tie_relief->GetValue();
+            params.tr_nut_w    = m_tie_nut_w->GetValue();
+            params.tr_nut_h    = m_tie_nut_h->GetValue();
+            params.tr_nut_t    = m_tie_nut_t->GetValue();
             params.tr_offset   = m_tie_offset->GetValue();
             params.tr_shape    = m_tie_shape->GetSelection() == 1 ? 1 : 0;
             face = CadDocument::tie_rod_auto_face(params, shape);
@@ -6516,7 +6525,7 @@ void DesignPanel::tie_rod_set_pauses()
             base = m_disp_body_meshes[b].bounding_box().min.z() - lowest;
         }
         // The slicer pauses before the highest layer whose middle is below this: the first one that would roof the pockets.
-        const double z = base + f.tr_floor + 18.0 + f.tr_z + half_layer;
+        const double z = base + CadDocument::tie_rod_top_h(f) + half_layer;
         if (std::none_of(heights.begin(), heights.end(), [z](double h) { return std::abs(h - z) < 1e-3; }))
             heights.push_back(z);
     }
@@ -11244,6 +11253,9 @@ void DesignPanel::load_feature_into_dialog(const CadFeature& f)
         m_tie_relief->SetValue(f.tr_relief);
         m_tie_offset->SetValue(f.tr_offset);
         m_tie_shape->SetSelection(f.tr_shape);
+        m_tie_nut_w->SetValue(f.tr_nut_w);
+        m_tie_nut_h->SetValue(f.tr_nut_h);
+        m_tie_nut_t->SetValue(f.tr_nut_t);
         break;
     }
     case CadFeatureType::Rib: {
@@ -12038,6 +12050,9 @@ CadFeature DesignPanel::build_candidate(Tool t) const
         f.tr_relief   = m_tie_relief->GetValue();
         f.tr_offset   = m_tie_offset->GetValue();
         f.tr_shape    = m_tie_shape->GetSelection() == 1 ? 1 : 0;
+        f.tr_nut_w    = m_tie_nut_w->GetValue();
+        f.tr_nut_h    = m_tie_nut_h->GetValue();
+        f.tr_nut_t    = m_tie_nut_t->GetValue();
         // Chosen by tie_rod_pick_face(): no geometry work here, this also runs while a frame is drawn.
         if (m_tie_pick_face >= 0 && m_tie_pick_body >= 0 && m_tie_pick_body < int(m_doc.bodies.size()))
             CadDocument::tie_rod_on_face(f, m_doc.bodies[size_t(m_tie_pick_body)].shape, m_tie_pick_body, m_tie_pick_face);
@@ -12333,6 +12348,9 @@ bool DesignPanel::mcp_card_set(const std::string& key, double v)
     if (key == "tie_z")           return spin(m_tie_z);
     if (key == "tie_relief")      return spin(m_tie_relief);
     if (key == "tie_offset")      return spin(m_tie_offset);
+    if (key == "tie_nut_w")       return spin(m_tie_nut_w);
+    if (key == "tie_nut_h")       return spin(m_tie_nut_h);
+    if (key == "tie_nut_t")       return spin(m_tie_nut_t);
     if (key == "tie_channel")     { if (!combo(m_tie_shape)) return false; refresh_preview(); return true; }
     if (key == "draft_angle")     return spin(m_draft_angle);
     if (key == "add_shell_face")  { if (m_shell_add_btn) { wxCommandEvent e(wxEVT_BUTTON); m_shell_add_btn->GetEventHandler()->ProcessEvent(e); } return true; }

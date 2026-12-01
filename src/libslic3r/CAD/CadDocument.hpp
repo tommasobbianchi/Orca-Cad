@@ -168,17 +168,21 @@ struct CadFeature {
     bool        hole_teardrop{false};      // horizontal bore: pointed (45 deg) top so it prints without support; ignored when the axis is near-vertical
     std::string hole_standard;             // provenance only, e.g. "M6" / "1/4-20"; not used by geometry
 
-    // Anti-warp tie rod (CadFeatureType::TieRod): an M6 rod with a nut and then a DIN 9021 washer at each end, assembled
-    // before the print and dropped into an open-topped cavity during one short pause. Washers bear on the end walls, so a
+    // Anti-warp tie rod (CadFeatureType::TieRod): an M6 rod with a rectangular threaded nut at each end, assembled
+    // before the print and dropped into an open-topped cavity during one short pause. Nuts bear on the end walls, so a
     // shrinking part loads the rod through them. attach_body / attach_face is the end face the feature was started from;
     // plane.normal is its outward direction. Span, centre line and floor come from the body, so they follow it.
     double      tr_floor{1.5};             // solid under the pockets, from the body's lowest point
     double      tr_end_wall{8.0};          // solid cap outside each pocket
     double      tr_xy{0.25};               // clearance per side (and on each hardware length)
-    double      tr_z{0.20};                // clearance above the washer
+    double      tr_z{0.20};                // clearance above the nuts
     double      tr_relief{0.0};            // extra pocket length between end wall and nut
     double      tr_offset{0.0};            // rod axis sideways from the middle of the part
     int         tr_shape{0};               // channel bottom: 0 = round, 1 = square
+    // The M6 plate nut (a flat rectangular slider nut for aluminium profiles), as measured. It lies on its long side.
+    double      tr_nut_w{20.0};            // across the rod, horizontal
+    double      tr_nut_h{12.0};            // height
+    double      tr_nut_t{4.0};             // thickness, along the rod
 
     // Thread params (helical thread about the plane normal at a positioned point)
     double      thread_radius{5};          // MAJOR (nominal) radius when thread_major_nominal,
@@ -721,16 +725,18 @@ public:
     // Tie-rod dimensions for a part `span` long along the rod. Throws (with the reason) when it cannot be built.
     struct TieRodLayout {
         double pocket_len;    // along the rod, each end
-        double pocket_width;  // washer + 2 x clearance
+        double pocket_width;  // nut width + 2 x clearance
         double channel_len;   // between the two pockets
         double channel_width;
-        double rod_len;       // rod to cut: its ends flush with the outer face of both washers
+        double rod_len;       // rod to cut: its ends flush with the outer face of both nuts
         double nut_gap;       // between the inner faces of the two nuts: what to set on the assembly
         double axis_h;        // rod axis above the part's lowest point
         double top_h;         // pocket roof: pause the print here
     };
+    // Pocket roof above the part's lowest point (TieRodLayout::top_h): it does not depend on the span.
+    static double tie_rod_top_h(const CadFeature& f);
     static TieRodLayout tie_rod_layout(const CadFeature& f, double span);
-    // The assembled rod, nuts and washers where they sit in `body`, in model coordinates.
+    // The assembled rod and nuts where they sit in `body`, in model coordinates.
     static TopoDS_Shape tie_rod_hardware(const CadFeature& f, const TopoDS_Shape& body);
     // The part as printed when it pauses: `cut_body` (the feature applied) up to the pocket roof.
     static TopoDS_Shape tie_rod_pause_view(const CadFeature& f, const TopoDS_Shape& cut_body);

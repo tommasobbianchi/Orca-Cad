@@ -141,6 +141,7 @@ template<class V, class F> void cad_fields_link(V& v, F& f)
 template<class V, class F> void cad_fields_tie_rod(V& v, F& f)
 {
     v(f.tr_floor); v(f.tr_end_wall); v(f.tr_xy); v(f.tr_z); v(f.tr_relief); v(f.tr_offset); v(f.tr_shape);
+    v(f.tr_nut_w); v(f.tr_nut_h); v(f.tr_nut_t);
 }
 
 // Group ids, as written to the recipe. NEVER renumber or reuse one.

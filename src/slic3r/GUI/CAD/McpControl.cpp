@@ -89,6 +89,7 @@
 #include "libslic3r/BoundingBox.hpp"
 
 #include <gp_Pln.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAdaptor_Curve.hxx>
@@ -524,16 +525,19 @@ json describe_tools_core()
                       json{{"name", "ent_b"},  {"type", "integer"}, {"description", "second entity index within the sketch"}},
                       json{{"name", "end_b"},  {"type", "integer"}, {"enum", json::array({0, 1})}, {"default", 0}, {"description", "0 = start/p0 side, 1 = end/p1 side"}},
                   })}},
-            json{{"name", "tie_rod"}, {"summary", "Anti-warp tie rod: an M6 rod with a nut and then a DIN 9021 washer at each end, assembled before printing and dropped into an open-topped cavity in one short pause at pause_height_mm (commit adds the pause to the plate). Washers bear on the end walls. Span = the body's length along the picked end face's normal (meant for 100..350 mm)."},
+            json{{"name", "tie_rod"}, {"summary", "Anti-warp tie rod: an M6 rod with a rectangular threaded M6 plate nut at each end, assembled before printing and dropped into an open-topped cavity in one short pause at pause_height_mm (commit adds the pause to the plate). Nuts bear on the end walls (print those solid). The rod is centred on the picked end face and runs along its normal to the far side, or stops before an earlier rod (an L takes one in each arm). Meant for 100..350 mm."},
                   {"params", json::array({
                       json{{"name", "face"},         {"type", "integer"}, {"description", "face id of a flat upright end face"}},
                       json{{"name", "body"},         {"type", "integer"}, {"default", -1}, {"description", "body of that face; omit for the last body"}},
                       json{{"name", "floor"},        {"type", "number"}, {"unit", "mm"}, {"default", 1.5}},
                       json{{"name", "end_wall"},     {"type", "number"}, {"unit", "mm"}, {"default", 8}},
+                      json{{"name", "nut_width"},    {"type", "number"}, {"unit", "mm"}, {"default", 20}},
+                      json{{"name", "nut_height"},   {"type", "number"}, {"unit", "mm"}, {"default", 12}},
+                      json{{"name", "nut_thickness"}, {"type", "number"}, {"unit", "mm"}, {"default", 4}},
                       json{{"name", "xy_clearance"}, {"type", "number"}, {"unit", "mm"}, {"default", 0.25}, {"min", 0}, {"max", 1}},
                       json{{"name", "z_clearance"},  {"type", "number"}, {"unit", "mm"}, {"default", 0.2}, {"min", 0}, {"max", 1}},
                       json{{"name", "relief"},       {"type", "number"}, {"unit", "mm"}, {"default", 0}, {"description", "extra pocket length on the channel side of each nut"}},
-                      json{{"name", "offset"},       {"type", "number"}, {"unit", "mm"}, {"default", 0}, {"description", "rod axis sideways from the middle of the part"}},
+                      json{{"name", "offset"},       {"type", "number"}, {"unit", "mm"}, {"default", 0}, {"description", "rod axis sideways from the middle of the end face"}},
                       json{{"name", "channel"},      {"type", "string"}, {"enum", json::array({"round", "square"})}, {"default", "round"}, {"description", "bottom of the channel"}},
                   })}},
             json{{"name", "rib"}, {"summary", "Grow a thin rib wall (stiffener) from an open Line sketch entity, fused to a body."},
@@ -4647,6 +4651,10 @@ static void attach_print_fixes(json& notes, const json& suggestions, const CadDo
             label = "Add a tie rod (M6, sealed inside)";
             short_label = "Rod";
             steps.push_back(json{{"method", "tie_rod"}, {"params", {{"body", body}, {"face", n.value("face", -1)}}}});
+            if (n.contains("face2")) {
+                label = "Add two tie rods (M6, sealed inside)";
+                steps.push_back(json{{"method", "tie_rod"}, {"params", {{"body", body}, {"face", n.value("face2", -1)}}}});
+            }
         } else if (kind == "tight_pair") {
             if (!n.contains("a") || !n.contains("b") || !n.contains("gap_mm")) continue;
             const int a = n["a"].get<int>(), b = n["b"].get<int>();
@@ -5082,10 +5090,32 @@ json action_analyze_printability(DesignPanel* panel, const json& params)
         double span = 0;
         const int face = CadDocument::tie_rod_auto_face(CadFeature(), doc.bodies[size_t(b)].shape, &span);
         if (face >= 0 && span >= 100.0 && span <= 350.0) {
+            // A second direction (the other arm of an L): looked for in the part as the first rod leaves it, so the face
+            // number is the one the second fix step will see.
+            int    face2 = -1;
+            double span2 = 0;
+            try {
+                const TopoDS_Shape& whole = doc.bodies[size_t(b)].shape;
+                CadFeature          first;
+                double              unused = 0;
+                if (CadDocument::tie_rod_on_face(first, whole, b, face)) {
+                    BRepAlgoAPI_Cut rest(whole, CadDocument::tie_rod_void(first, whole, unused));
+                    if (rest.IsDone()) face2 = CadDocument::tie_rod_auto_face(CadFeature(), rest.Shape(), &span2);
+                }
+            } catch (const Standard_Failure&) {
+            } catch (const std::exception&) {
+            }
+            const bool two = face2 >= 0 && span2 >= 100.0 && span2 <= 350.0;
             std::ostringstream os;
             os.imbue(std::locale::classic());
-            os << "Long part (" << std::lround(span) << " mm): a tie rod would hold it flat. An M6 rod with nuts and washers drops in during a print pause";
-            notes.push_back(json{{"kind", "warp_tie_rod"}, {"severity", "warning"}, {"text", os.str()}, {"at", nullptr}, {"face", face}});
+            if (two)
+                os << "Long in two directions (" << std::lround(span) << " and " << std::lround(span2)
+                   << " mm): a tie rod in each would hold it flat. Two M6 rods with rectangular nuts drop in during a print pause";
+            else
+                os << "Long part (" << std::lround(span) << " mm): a tie rod would hold it flat. An M6 rod with two rectangular nuts drops in during a print pause";
+            json note{{"kind", "warp_tie_rod"}, {"severity", "warning"}, {"text", os.str()}, {"at", nullptr}, {"face", face}};
+            if (two) note["face2"] = face2;
+            notes.push_back(std::move(note));
         }
     }
     attach_print_fixes(notes, suggestions, doc, b, rot_id, params.value("clearance", 0.3), m.bounding_box().min.z());
@@ -6450,6 +6480,9 @@ json action_tie_rod(DesignPanel* panel, const json& params)
     f.tr_z        = params.value("z_clearance", f.tr_z);
     f.tr_relief   = params.value("relief", f.tr_relief);
     f.tr_offset   = params.value("offset", f.tr_offset);
+    f.tr_nut_w    = params.value("nut_width", f.tr_nut_w);
+    f.tr_nut_h    = params.value("nut_height", f.tr_nut_h);
+    f.tr_nut_t    = params.value("nut_thickness", f.tr_nut_t);
     const std::string channel = params.value("channel", std::string("round"));
     if (channel != "round" && channel != "square") throw std::runtime_error("'channel' must be round or square");
     f.tr_shape = channel == "square" ? 1 : 0;
@@ -6472,9 +6505,10 @@ json action_tie_rod(DesignPanel* panel, const json& params)
             if (w.first == fi) warnings.push_back(w.second);
         panel->mcp_after_change();
         return json{{"ok", true}, {"feature_index", fi}, {"span_mm", span}, {"channel_length_mm", l.channel_len}, {"rod_cut_length_mm", l.rod_len}, {"between_nuts_mm", l.nut_gap},
-                    {"assembly", "each rod end: nut, then washer flush with the end; both nuts with a corner pointing down"},
+                    {"assembly", "screw a rectangular nut on each end, rod flush with its outer face; both nuts lie on their long side; thread locker"},
                     {"pocket_length_mm", l.pocket_len}, {"pocket_width_mm", l.pocket_width}, {"rod_axis_height_mm", l.axis_h},
-                    {"pause_height_mm", l.top_h}, {"warnings", warnings}};
+                    {"pause_height_mm", l.top_h},
+                    {"warnings", warnings}};
     } catch (const std::exception& ex) {
         doc.undo();
         panel->mcp_after_change();

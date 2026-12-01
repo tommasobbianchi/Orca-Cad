@@ -12008,19 +12008,24 @@ TEST_CASE("tie rod: dimensions follow the span", "[CadDocument][tierod]")
 {
     using Catch::Approx;
     const CadFeature f;
-    for (const auto& [span, channel] : { std::pair{ 100.0, 69.8 }, std::pair{ 200.0, 169.8 }, std::pair{ 350.0, 319.8 } }) {
+    for (const auto& [span, channel] : { std::pair{ 100.0, 75.0 }, std::pair{ 200.0, 175.0 }, std::pair{ 350.0, 325.0 } }) {
         const auto l = CadDocument::tie_rod_layout(f, span);
-        CHECK(l.pocket_len == Approx(7.1));
-        CHECK(l.pocket_width == Approx(18.5));
+        CHECK(l.pocket_len == Approx(4.5));
+        CHECK(l.pocket_width == Approx(20.5));
         CHECK(l.channel_width == Approx(6.5));
         CHECK(l.channel_len == Approx(channel));
-        CHECK(l.rod_len == Approx(span - 16.5));       // washer outer faces 0.25 inside each end wall
-        CHECK(l.nut_gap == Approx(span - 29.7));       // minus washer and nut at each end
-        CHECK(l.axis_h == Approx(10.5));
-        CHECK(l.top_h == Approx(19.7));
+        CHECK(l.rod_len == Approx(span - 16.5));       // nut outer faces 0.25 inside each end wall
+        CHECK(l.nut_gap == Approx(span - 24.5));       // minus a 4 mm nut at each end
+        CHECK(l.axis_h == Approx(7.5));                // a 12 mm nut standing on the 1.5 floor
+        CHECK(l.top_h == Approx(13.7));
     }
-    CHECK_THROWS(CadDocument::tie_rod_layout(f, 40.0));
-    CHECK_NOTHROW(CadDocument::tie_rod_layout(f, 40.3));
+    CadFeature odd_nut;
+    odd_nut.tr_nut_h = 10.0;
+    CHECK(CadDocument::tie_rod_top_h(odd_nut) == Approx(11.7));
+    odd_nut.tr_nut_h = 7.0;
+    CHECK_THROWS(CadDocument::tie_rod_layout(odd_nut, 100.0));
+    CHECK_THROWS(CadDocument::tie_rod_layout(f, 34.0));
+    CHECK_NOTHROW(CadDocument::tie_rod_layout(f, 35.2));
 }
 
 TEST_CASE("tie rod: sealed pockets and channel at 100, 200 and 350 mm", "[CadDocument][tierod]")
@@ -12044,32 +12049,29 @@ TEST_CASE("tie rod: sealed pockets and channel at 100, 200 and 350 mm", "[CadDoc
 
             for (const bool far_end : { false, true }) {
                 auto at = [&](double u, double v, double w) { return bar.solid_at(far_end ? span - u : u, v, w); };
-                CHECK(at(7.9, 0, 10.5));        // 8 mm end wall
-                CHECK_FALSE(at(8.1, 0, 10.5));
-                // washer slot (u 8..10.1) against the end wall: 18.5 wide, floor 1.5, roof 19.7
-                CHECK_FALSE(at(9, 9.2, 1.6));
-                CHECK(at(9, 9.3, 10.5));
+                CHECK(at(7.9, 0, 7.5));          // 8 mm end wall
+                CHECK_FALSE(at(8.1, 0, 7.5));
+                // nut pocket (u 8..12.5): a plain box, 20.5 wide, floor 1.5, roof 13.7
+                CHECK_FALSE(at(9, 10.2, 1.6));
+                CHECK(at(9, 10.3, 7.5));
                 CHECK(at(9, 0, 1.4));
-                CHECK_FALSE(at(9, 9.2, 19.6));
-                CHECK(at(9, 0, 19.8));
-                // nut seat (u 10.1..15.1): 10.5 across the flats, flats upright
-                CHECK_FALSE(at(12, 5.2, 15));
-                CHECK(at(12, 5.3, 15));
-                CHECK(at(12, 5.2, 4.5));         // under the hex's sloping bottom
-                CHECK(at(15.3, 5, 10.5));        // past the pocket only the channel is left
+                CHECK_FALSE(at(9, 10.2, 13.6));
+                CHECK(at(9, 0, 13.8));
+                CHECK_FALSE(at(12.4, 10.2, 7.5));
+                CHECK(at(12.6, 5, 7.5));         // past the pocket only the channel is left
             }
             const double mid = 0.5 * span;
             // a slot 6.5 wide, open up to the pocket roof
-            CHECK_FALSE(bar.solid_at(mid, 3.2, 10.5));
-            CHECK(bar.solid_at(mid, 3.3, 10.5));
-            CHECK_FALSE(bar.solid_at(mid, 3.2, 19.6));
-            CHECK(bar.solid_at(mid, 0, 19.8));
-            CHECK_FALSE(bar.solid_at(mid, 0, 7.3));
-            CHECK(bar.solid_at(mid, 0, 7.2));
+            CHECK_FALSE(bar.solid_at(mid, 3.2, 7.5));
+            CHECK(bar.solid_at(mid, 3.3, 7.5));
+            CHECK_FALSE(bar.solid_at(mid, 3.2, 13.6));
+            CHECK(bar.solid_at(mid, 0, 13.8));
+            CHECK_FALSE(bar.solid_at(mid, 0, 4.3));
+            CHECK(bar.solid_at(mid, 0, 4.2));
             if (shape == 0)
-                CHECK(bar.solid_at(mid, 3.0, 7.9));
+                CHECK(bar.solid_at(mid, 3.0, 5.5));
             else
-                CHECK_FALSE(bar.solid_at(mid, 3.0, 7.3));
+                CHECK_FALSE(bar.solid_at(mid, 3.0, 4.3));
         }
     }
 }
@@ -12093,7 +12095,7 @@ TEST_CASE("tie rod: the assembled bar drops in at the pause", "[CadDocument][tie
             REQUIRE(bar.doc.recompute());
             const CadFeature&  f = bar.doc.features.back();
             const TopoDS_Shape printed =   // what exists when the print pauses
-                BRepAlgoAPI_Common(bar.doc.bodies[0].shape, BRepPrimAPI_MakeBox(gp_Pnt(-150, -50, 0), gp_Pnt(150, 50, 19.7)).Shape()).Shape();
+                BRepAlgoAPI_Common(bar.doc.bodies[0].shape, BRepPrimAPI_MakeBox(gp_Pnt(-150, -50, 0), gp_Pnt(150, 50, 13.7)).Shape()).Shape();
             const TopoDS_Shape hardware = CadDocument::tie_rod_hardware(f, bar.doc.bodies[0].shape);
             Bnd_Box            b;
             BRepBndLib::AddOptimal(hardware, b, false, false);
@@ -12102,7 +12104,7 @@ TEST_CASE("tie rod: the assembled bar drops in at the pause", "[CadDocument][tie
             CHECK(x1 - x0 == Catch::Approx(183.5));
             CHECK(x0 == Catch::Approx(-100 + 8.25));
             CHECK(z0 >= 1.5 - 1e-6);
-            CHECK(z1 <= 19.7 - 0.2 + 1e-6);   // below the pause, so the nozzle clears it
+            CHECK(z1 == Catch::Approx(13.5));   // the nuts, 0.2 below the pause, so the nozzle clears them
             for (double dz = 0.0; dz <= 20.0; dz += 1.0) {
                 gp_Trsf up;
                 up.SetTranslation(gp_Vec(0, 0, dz));
@@ -12124,11 +12126,11 @@ TEST_CASE("tie rod: either end, relief and offset", "[CadDocument][tierod]")
     bar.doc.add_tie_rod(0, bar.face_towards(Vec3d(1, 0, 0)), p, "Tie rod");
     REQUIRE(bar.doc.recompute());
     // entering from +X, "sideways" is mirrored: the axis sits at -4 from the middle
-    CHECK_FALSE(bar.solid_at(60, -4, 10.5));
-    CHECK(bar.solid_at(60, 4, 10.5));
-    CHECK(bar.solid_at(7.9, -4, 10.5));
-    CHECK_FALSE(bar.solid_at(20.9, -12, 10.5));   // pocket is 13.1 long with the relief
-    CHECK(bar.solid_at(21.3, -12, 10.5));
+    CHECK_FALSE(bar.solid_at(60, -4, 7.5));
+    CHECK(bar.solid_at(60, 4, 7.5));
+    CHECK(bar.solid_at(7.9, -4, 7.5));
+    CHECK_FALSE(bar.solid_at(18.3, -12, 7.5));   // pocket is 10.5 long with the relief
+    CHECK(bar.solid_at(18.7, -12, 7.5));
 }
 
 TEST_CASE("tie rod: refuses what cannot be built, warns outside 100-350", "[CadDocument][tierod]")
@@ -12140,9 +12142,9 @@ TEST_CASE("tie rod: refuses what cannot be built, warns outside 100-350", "[CadD
         CHECK_FALSE(ok);
         CHECK(bar.doc.error.find(word) != std::string::npos);
     };
-    SECTION("span too small") { Bar b(40.0); fails_with(b, Vec3d(-1, 0, 0), "too short"); }
-    SECTION("part too low") { Bar b(150.0, 30.0, 20.0); fails_with(b, Vec3d(-1, 0, 0), "tall"); }
-    SECTION("part too narrow") { Bar b(150.0, 18.0); fails_with(b, Vec3d(-1, 0, 0), "break out"); }
+    SECTION("span too small") { Bar b(34.0); fails_with(b, Vec3d(-1, 0, 0), "too short"); }
+    SECTION("part too low") { Bar b(150.0, 30.0, 14.5); fails_with(b, Vec3d(-1, 0, 0), "tall"); }
+    SECTION("part too narrow") { Bar b(150.0, 20.0); fails_with(b, Vec3d(-1, 0, 0), "break out"); }
     SECTION("top face is not an end") { Bar b(150.0); fails_with(b, Vec3d(0, 0, 1), "upright"); }
     SECTION("negative clearance") { Bar b(150.0); CadFeature p; p.tr_xy = -0.1; fails_with(b, Vec3d(-1, 0, 0), "clearances", p); }
     SECTION("outside the range it is meant for")
@@ -12162,6 +12164,7 @@ TEST_CASE("tie rod: follows the part and survives save and load", "[CadDocument]
     CadFeature p;
     p.tr_xy    = 0.3;
     p.tr_shape = 1;
+    p.tr_nut_h = 14.0;
     bar.doc.add_tie_rod(0, bar.face_towards(Vec3d(-1, 0, 0)), p, "Tie rod");
     REQUIRE(bar.doc.recompute());
 
@@ -12180,6 +12183,7 @@ TEST_CASE("tie rod: follows the part and survives save and load", "[CadDocument]
     CHECK(f.type == CadFeatureType::TieRod);
     CHECK(f.tr_xy == 0.3);
     CHECK(f.tr_shape == 1);
+    CHECK(f.tr_nut_h == 14.0);
     CHECK(f.attach_face == bar.doc.features.back().attach_face);
     REQUIRE(loaded.recompute());
     CHECK(loaded.bodies[0].shape.IsNull() == false);
@@ -12200,5 +12204,47 @@ TEST_CASE("tie rod: with no face picked the longest direction is chosen", "[CadD
     CHECK(span == Approx(200.0));
 
     CHECK(CadDocument::tie_rod_auto_face(f, Bar(30.0, 30.0).doc.bodies[0].shape) == -1);         // too short
-    CHECK(CadDocument::tie_rod_auto_face(f, Bar(150.0, 30.0, 15.0).doc.bodies[0].shape) == -1);  // too low
+    CHECK(CadDocument::tie_rod_auto_face(f, Bar(150.0, 30.0, 14.0).doc.bodies[0].shape) == -1);  // too low
+}
+
+TEST_CASE("tie rod: an L takes a rod in each arm", "[CadDocument][tierod]")
+{
+    using Catch::Approx;
+    CadDocument doc;
+    const std::vector<Vec2d> p = { {0, 0}, {200, 0}, {200, 30}, {30, 30}, {30, 160}, {0, 160} };
+    std::vector<SketchEntity> loop;
+    for (size_t i = 0; i < p.size(); ++i)
+        loop.push_back({ SketchEntity::Type::Line, p[i], p[(i + 1) % p.size()] });
+    const int sk = doc.add_sketch_entities(loop, SketchPlane::XY(), "L");
+    doc.add_extrude(sk, 25.0, false, BooleanMode::New, "Pad");
+    REQUIRE(doc.recompute());
+
+    double span = 0;
+    const int a = CadDocument::tie_rod_auto_face(CadFeature{}, doc.bodies[0].shape, &span);
+    REQUIRE(a >= 0);
+    CHECK(span == Approx(200.0));   // the long arm, through the corner
+    doc.add_tie_rod(0, a, CadFeature{}, "Tie rod");
+    REQUIRE(doc.recompute());
+
+    const int b = CadDocument::tie_rod_auto_face(CadFeature{}, doc.bodies[0].shape, &span);
+    REQUIRE(b >= 0);
+    // from the free end of the other arm, centred on it, down to the first rod's washer slot (15 + 9.25 from the outer face)
+    CHECK(span == Approx(160.0 - 25.25));
+    const Vec3d end = GeometryEngine::face_centroid_world(GeometryEngine::face_by_index(doc.bodies[0].shape, b));
+    CHECK(end.x() == Approx(15.0));
+    CHECK(end.y() == Approx(160.0));
+    const double second = span;
+    doc.add_tie_rod(0, b, CadFeature{}, "Tie rod 2");
+    const bool ok = doc.recompute();
+    INFO(doc.error);
+    REQUIRE(ok);
+    int shells = 0;
+    for (TopExp_Explorer ex(doc.bodies[0].shape, TopAbs_SHELL); ex.More(); ex.Next()) ++shells;
+    CHECK(shells == 3);             // the outside and two separate cavities
+    // asked again on the finished body, each rod keeps its own length
+    double sa = 0, sb = 0;
+    CadDocument::tie_rod_void(doc.features[doc.features.size() - 2], doc.bodies[0].shape, sa);
+    CadDocument::tie_rod_void(doc.features.back(), doc.bodies[0].shape, sb);
+    CHECK(sa == Approx(200.0));
+    CHECK(sb == Approx(second));
 }
