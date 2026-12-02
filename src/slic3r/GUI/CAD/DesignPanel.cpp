@@ -3546,6 +3546,15 @@ DesignPanel::DesignPanel(wxWindow* parent)
             m_feature_counter++;
             const int sk = m_doc.add_sketch_entities(ents, plane,
                                feature_name(_L("Sketch")), cons);
+            // A dimension typed as a variable or formula stays bound to it: the feature carries "dim:<k>" so a later change of the
+            // variable moves the shape. The re-edit branch above does the same; a value retyped since has left its formula behind.
+            if (m_viewport) {
+                const DesignSketchTool& t = m_viewport->mcp_sketch_tool();
+                for (const auto& [k, ex] : t.dim_exprs())
+                    if (k >= 0 && k < int(cons.size()) && std::abs(cons[k].value - ex.second) < 1e-6)
+                        m_doc.features[sk].expr["dim:" + std::to_string(k)] = ex.first;
+                m_doc.features[sk].dim_names = t.dim_named();
+            }
             if (m_attach_face >= 0) {   // the sketch is on a face: record it, if the committed plane really is that face's plane
                 SketchPlane fp;
                 if (m_doc.plane_of_face(m_attach_body, m_attach_face, fp)
