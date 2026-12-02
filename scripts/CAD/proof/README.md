@@ -19,6 +19,8 @@ change the way the case's `check` says), **commits** (leaving the sketch keeps e
 
     scripts/CAD/proof/gate.sh build/src/Release/orca-slicer
 
+The last step of the gate is `../check-dim-variable.py`: it drives the GUI to type a variable into a sketch dimension, extrudes, changes the variable and fails unless the body follows (`ORCA_DIMVAR_SABOTAGE=1` is its negative test).
+
 Needs `Xvfb`, `xdotool` and a datadir with the setup wizard already completed (`ORCA_PROOF_PROFILE`).
 A pass leaves a stamp for the CAD sources it ran on; the `pre-push` hook refuses CAD changes without one:
 
