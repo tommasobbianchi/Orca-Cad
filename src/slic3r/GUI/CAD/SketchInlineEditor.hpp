@@ -54,6 +54,13 @@ public:
     // How the last commit was made: 0 Enter, +1 Tab, -1 Shift+Tab. A value chain (a rectangle's width, then height) uses it to step
     // forwards or back and to wrap round at either end; Enter ends the chain.
     int  last_commit_dir() const { return m_last_dir; }
+    // A field that may hold a variable or a formula, not only a number: `resolve` evaluates the typed text (false + reason when it cannot).
+    // While a commit callback runs, last_commit_expr() is the text when it NAMES something (so the dimension can be bound to it), empty for a
+    // plain number, and last_commit_untouched() says the field was committed as it opened, so whatever it was bound to stays bound.
+    std::function<bool(const std::string&, double&, std::string&)> resolve;
+    const std::string& last_commit_expr() const { return m_last_expr; }
+    bool last_commit_untouched() const { return m_last_untouched; }
+    bool in_commit() const { return m_in_commit; }   // a commit callback is running now
     // Called from inside a commit callback that cannot accept the value (a negative length, a
     // count of 1): the field comes back with the typed text and `why` in its title line, instead
     // of closing as if the value had been taken.
@@ -85,6 +92,10 @@ public:
     // Does the ImGui text widget own the keyboard? False once a click elsewhere deactivated it;
     // the panel then forwards Enter/Tab to commit() itself, since ImGui no longer sees them.
     bool has_focus() const { return m_open && (m_active || m_focus_pending); }
+    // Letters belong to the field once it is being typed into (a variable name, altezza): either the text has been changed, or the
+    // key handler has already routed a letter here. A fresh field still lets a tool letter switch tool.
+    bool takes_letters() const { return m_open && (m_letters || m_prefill_text != m_buf); }
+    void take_letters() { m_letters = true; }
     void dismiss() { close(); }
 
 private:
@@ -112,6 +123,9 @@ private:
     Closed      m_last;
     bool        m_in_commit{false};
     int         m_last_dir{0};
+    std::string m_last_expr;
+    bool        m_letters{false};
+    bool        m_last_untouched{false};
 };
 
 }} // namespace Slic3r::GUI

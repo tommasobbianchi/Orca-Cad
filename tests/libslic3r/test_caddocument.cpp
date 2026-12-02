@@ -12004,6 +12004,25 @@ struct Bar {
 };
 } // namespace
 
+// A sketch dimension field takes a variable or a formula, so the document has to read one for it.
+TEST_CASE("an expression is read against the document variables", "[CadDocument][quotes]")
+{
+    CadDocument doc;
+    doc.variables["altezza"] = "40";
+    double v = 0;
+    std::string err;
+    CHECK(doc.eval_expression("altezza", v, err));
+    CHECK(v == 40.0);
+    CHECK(doc.eval_expression("altezza * 2 + 1", v, err));
+    CHECK(v == 81.0);
+    CHECK(doc.eval_expression("12.5", v, err));
+    CHECK(v == 12.5);
+    CHECK_FALSE(doc.eval_expression("larghezza", v, err));   // nothing by that name
+    CHECK_FALSE(err.empty());
+    CHECK_FALSE(doc.eval_expression("altezza +", v, err));
+    CHECK_FALSE(doc.eval_expression("1 / 0", v, err));
+}
+
 TEST_CASE("tie rod: dimensions follow the span", "[CadDocument][tierod]")
 {
     using Catch::Approx;

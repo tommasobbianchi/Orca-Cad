@@ -1497,7 +1497,25 @@ int DesignSketchTool::upsert_dimension_constraint(const SketchEntityConstraintDe
             return d.type == CT::Coincident || (is_dist && d.type != c.type);   // the other orientation of the same quote
         });
     }
-    return upsert_constraint(c);
+    const int idx = upsert_constraint(c);
+    bind_typed_expr(idx);
+    return idx;
+}
+
+// While a value field's commit callback runs, what was typed is a number, or a variable / formula over the document's variables. A
+// formula binds the dimension to it (its label then reads the expression); a plain number frees it; a field committed as it opened
+// leaves the binding alone. Every dimension a field can create goes through upsert_dimension_constraint, so this one place covers them.
+void DesignSketchTool::bind_typed_expr(int con)
+{
+    if (inline_editor == nullptr || !inline_editor->in_commit() || inline_editor->last_commit_untouched()) return;
+    if (con < 0 || con >= int(m_constraints.size())) return;
+    const std::string& ex = inline_editor->last_commit_expr();
+    if (!ex.empty()) {
+        m_dim_exprs[con] = { ex, m_constraints[con].value };
+        m_dim_names = true;
+    } else {
+        m_dim_exprs.erase(con);
+    }
 }
 
 // The same rule for the visible annotation: one quote per (kind, operands), so repeated edits
@@ -2887,6 +2905,8 @@ void DesignSketchTool::set_dimension_value(double v)
             resolve_live();
         }
         notify(format(_u8L("%1% cannot be satisfied: it conflicts with other constraints, so the old value is kept"), dimtype_title(a.kind)));
+    } else {
+        bind_typed_expr(a.con);   // what was typed names a variable or a formula: the dimension follows it
     }
     m_pending_dim = -1;
 }
@@ -2959,6 +2979,7 @@ void DesignSketchTool::apply_segment_length(double len)
             c.eb = i; c.rb = SketchPointRole::P1;
             c.value = len;
             m_constraints.push_back(c);
+            bind_typed_expr(int(m_constraints.size()) - 1);   // typed as a variable or a formula: the length follows it
         }
     }
     resolve_live();                          // live-solve the in-session sketch

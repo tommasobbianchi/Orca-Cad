@@ -94,6 +94,7 @@ void SketchInlineEditor::open(const wxPoint& canvas_px, double value, const std:
     m_prefill_text  = v;
     m_active        = false;
     m_open          = true;
+    m_letters       = false;
     // ImGui takes keyboard focus for one frame on request; asking on the frame the field first
     // appears is what makes typing land without a click. There is no window manager to consult.
     m_focus_pending = true;
@@ -152,18 +153,35 @@ bool SketchInlineEditor::refuse(const std::string& why)
 void SketchInlineEditor::do_commit()
 {
     double v = 0.0;
+    std::string expr;
+    m_last_untouched = false;
     // An untouched field commits the value it opened with, not its rounded display: Enter on a
     // 37.4567 line must not turn it into a 37.457 driving dimension.
-    if (m_prefill_text == m_buf)
+    if (m_prefill_text == m_buf) {
         v = m_prefill_value;
-    else if (!parse_value(m_buf, v)) {
+        m_last_untouched = true;
+    } else if (!parse_value(m_buf, v)) {
+        // Not a number: a variable name or a formula over them (altezza, altezza * 2). A formula that names nothing is just a number.
+        std::string why;
+        const std::string text(m_buf);
+        if (resolve && !text.empty() && resolve(text, v, why)) {
+            for (char c : text)
+                if (std::isalpha((unsigned char) c) || c == '_') { expr = text; break; }
+        } else {
+            if (!text.empty() && resolve) {
+                ux_trace("refused", m_title, "typed=" + text + " why=" + why);
+                m_err = why;
+                m_focus_pending = true;
+                return;
+            }
         // Refusing input in silence is indistinguishable from the app having frozen: the field
         // just sits there and the user has no idea what it wants. Say so in the title line and
         // keep editing.
-        ux_trace("refused", m_title, std::string("typed=") + m_buf);
-        m_err = (m_buf[0] == '\0') ? _u8L("Enter a number") : _u8L("Not a number");
-        m_focus_pending = true;
-        return;
+            ux_trace("refused", m_title, std::string("typed=") + m_buf);
+            m_err = (m_buf[0] == '\0') ? _u8L("Enter a number") : _u8L("Not a number");
+            m_focus_pending = true;
+            return;
+        }
     }
     ux_trace("commit", m_title, std::string("typed=") + m_buf + " value=" + fmt_value(v, 4));
     auto cb = m_commit;
@@ -173,7 +191,10 @@ void SketchInlineEditor::do_commit()
     // then Height), and doing that into a field that still believes it is open would drop the
     // second one's prefill on the floor.
     m_in_commit = true;
+    m_last_expr = expr;
     if (cb) cb(v);
+    m_last_expr.clear();
+    m_last_untouched = false;
     m_in_commit = false;
     m_last = Closed{};
 }

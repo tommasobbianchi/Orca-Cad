@@ -5618,6 +5618,18 @@ static std::string csv_quote(const std::string& s)
     return q + "\"";
 }
 
+bool CadDocument::eval_expression(const std::string& src, double& out, std::string& err) const
+{
+    try {
+        out = eval_expr(src, evaluate_variables(variables));
+        if (std::isfinite(out)) return true;
+        err = _u8L("not a finite number");
+    } catch (const std::exception& e) {
+        err = e.what();
+    }
+    return false;
+}
+
 double CadDocument::variable_value(const std::string& name, double fallback) const
 {
     if (!variables.count(name)) return fallback;

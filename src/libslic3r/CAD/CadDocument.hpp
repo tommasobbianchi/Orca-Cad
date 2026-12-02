@@ -707,6 +707,9 @@ public:
     // Value of a document variable (evaluated), or `fallback` when it is not defined or does not evaluate. The print profile
     // is three reserved variables: print_layer_h, print_line_w, print_nozzle (mm); the Print check reads them when a call omits the value.
     double      variable_value(const std::string& name, double fallback) const;
+    // Evaluate `src` (a number, a variable name or a formula over them) against this document's variables. False, with the reason in `err`,
+    // when it does not parse or names something that is not defined. Angles are degrees, as in every feature field.
+    bool        eval_expression(const std::string& src, double& out, std::string& err) const;
     // Heat-set insert that replaces an internal thread of this nominal (major) diameter: designation and pocket diameter.
     // Only sizes below M6 (a printed thread that small strips); false for any other diameter.
     static bool insert_pocket_for_thread(double major_d, std::string& designation, double& hole_d);

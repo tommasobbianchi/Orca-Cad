@@ -3482,6 +3482,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     auto* view_col = new wxPanel(body_panel, wxID_ANY);   // the centre pane: sketch banner over the viewport
     view_col->SetBackgroundColour(dp_panel_bg());
     m_viewport = new DesignCanvas(view_col);
+    m_viewport->set_expr_resolver([this](const std::string& src, double& v, std::string& err) { return m_doc.eval_expression(src, v, err); });
     build_phase("3D canvas");
 
     m_viewport->set_on_sketch_commit([this](const SketchProfile& prof, const SketchPlane& plane) {
@@ -4466,7 +4467,16 @@ DesignPanel::DesignPanel(wxWindow* parent)
         if (in_text && inline_field_only && sketch_mode && !ctrl) {
             const int up2 = (key >= 'a' && key <= 'z') ? key - 'a' + 'A' : key;
             auto it2 = m_keys_sketch.find(up2);
-            if (it2 != m_keys_sketch.end()) { it2->second(); return; }
+            if (it2 != m_keys_sketch.end()) {
+                // ...unless the letter is meant for the field: it is being typed into (altezza, after its first letter), or it begins
+                // the name of one of this document's variables, which a dimension may be set to. Then it stays in the field.
+                bool for_field = m_viewport->inline_takes_letters();
+                if (!for_field && up2 >= 'A' && up2 <= 'Z')
+                    for (const auto& kv : m_doc.variables)
+                        if (!kv.first.empty() && std::toupper((unsigned char) kv.first[0]) == up2) { for_field = true; break; }
+                if (!for_field) { it2->second(); return; }
+                if (up2 >= 'A' && up2 <= 'Z') m_viewport->inline_take_letters();
+            }
         }
         // Ctrl+K: the command box. S is the Slot tool while sketching, so the box gets a chord that
         // means the same in both modes.

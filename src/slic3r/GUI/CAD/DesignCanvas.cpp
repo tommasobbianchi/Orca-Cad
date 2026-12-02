@@ -1369,6 +1369,11 @@ void DesignCanvas::set_on_context_menu(std::function<void(const wxPoint&)> cb)
     });
 }
 
+void DesignCanvas::set_expr_resolver(std::function<bool(const std::string&, double&, std::string&)> f)
+{
+    if (m_inline_editor) m_inline_editor->resolve = std::move(f);
+}
+
 void DesignCanvas::open_palette()
 {
     if (!m_canvas_widget) return;
@@ -1719,6 +1724,14 @@ bool DesignCanvas::inline_has_focus() const
     return m_inline_editor && m_inline_editor->has_focus();
 }
 
+bool DesignCanvas::inline_takes_letters() const
+{
+    return m_inline_editor && m_inline_editor->takes_letters();
+}
+void DesignCanvas::inline_take_letters()
+{
+    if (m_inline_editor) m_inline_editor->take_letters();
+}
 void DesignCanvas::inline_commit()
 {
     if (m_inline_editor) m_inline_editor->commit();

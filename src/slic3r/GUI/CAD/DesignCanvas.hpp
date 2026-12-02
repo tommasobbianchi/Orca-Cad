@@ -349,6 +349,8 @@ public:
     bool inline_busy() const;                         // a sketch value field is open (guard keys)
     bool inline_has_focus() const;                    // the field itself holds keyboard focus
     void inline_commit();                             // accept the typed value (Enter/Tab)
+    bool inline_takes_letters() const;                // the open field is being typed into: letters are its, not tool keys
+    void inline_take_letters();
     void inline_cancel();                             // discard the typed value (Esc)
     // The layered Esc: abandon the points of the gesture in progress, else drop the armed tool
     // back to Select, else leave the sketch. Same call GLCanvas3D::on_char makes, exposed so the
@@ -456,6 +458,8 @@ public:
     bool begin_typed_length(char c) { return m_sketch_tool.begin_typed_length(c); }
     DesignCandidateMenu&    other_menu() { return m_other_menu; }
     DesignSketchTool&       mcp_sketch_tool()       { return m_sketch_tool; }
+    // What the sketch value field calls to read a variable or a formula (the document owns the variables).
+    void set_expr_resolver(std::function<bool(const std::string&, double&, std::string&)> f);
     const DesignSketchTool& mcp_sketch_tool() const { return m_sketch_tool; }
 
     void request_repaint();
