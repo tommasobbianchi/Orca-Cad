@@ -50,6 +50,7 @@
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <ShapeAnalysis_FreeBounds.hxx>
 #include <BRepOffsetAPI_MakeOffsetShape.hxx>
+#include <GeomAbs_JoinType.hxx>
 #include <BRepOffsetAPI_MakeFilling.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <Bnd_Box.hxx>
@@ -554,6 +555,7 @@ evaluate_variables(const std::map<std::string, std::string>& variables)
 static const std::map<std::string, double CadFeature::*>& bindable_double_fields()
 {
     static const std::map<std::string, double CadFeature::*> m = {
+        {"bool_clearance", &CadFeature::bool_clearance},
         {"bool_tolerance", &CadFeature::bool_tolerance},
         {"cut_offset", &CadFeature::cut_offset},
         {"distance", &CadFeature::distance},
@@ -1957,7 +1959,7 @@ int CadDocument::add_draft(double angle, int face, int target_body, const std::s
 
 int CadDocument::add_boolean(BooleanMode op, int target_body, int tool_body, bool keep_tool,
                              double tolerance, int target_face, int tool_face,
-                             const std::string& name)
+                             const std::string& name, double clearance)
 {
     CadFeature f;
     f.type             = CadFeatureType::Boolean;
@@ -1967,6 +1969,7 @@ int CadDocument::add_boolean(BooleanMode op, int target_body, int tool_body, boo
     f.bool_tool_body   = tool_body;
     f.bool_keep_tool   = keep_tool;
     f.bool_tolerance   = tolerance;
+    f.bool_clearance   = clearance;
     f.bool_target_face = target_face;
     f.bool_tool_face   = tool_face;
     return append_feature(f);
@@ -4490,6 +4493,48 @@ static TriangleMesh tessellate_bodies(const std::vector<CadBody>& bodies,
     return TriangleMesh(merged);
 }
 
+// Boolean clearance: every solid of `tool` grown by `c` along its face normals (sharp joins: planes stay planes, cylinders stay
+// cylinders). Throws rather than ever returning a tool that is not grown everywhere: the caller would cut a pocket that cannot be
+// assembled. The proof is geometric: no point of the grown skin may be closer than `c` to the original one.
+static TopoDS_Shape grow_tool(const TopoDS_Shape& tool, double c)
+{
+    const std::string why = _u8L("boolean: the tool cannot be offset by this clearance (try a smaller value or a simpler tool)");
+    auto volume = [](const TopoDS_Shape& s) { GProp_GProps p; BRepGProp::VolumeProperties(s, p); return p.Mass(); };
+    TopoDS_Compound out;
+    BRep_Builder    bld;
+    bld.MakeCompound(out);
+    int count = 0;
+    try {
+        for (TopExp_Explorer ex(tool, TopAbs_SOLID); ex.More(); ex.Next(), ++count) {
+            const TopoDS_Shape solid = ex.Current();
+            TopExp_Explorer    skin(solid, TopAbs_SHELL);
+            const TopoDS_Shape outer = skin.Current();
+            skin.Next();
+            if (skin.More()) throw std::runtime_error(_u8L("boolean: clearance does not work on a tool with a closed void inside"));
+
+            BRepOffsetAPI_MakeOffsetShape mos;
+            mos.PerformByJoin(solid, c, 1.0e-4, BRepOffset_Skin, false, false, GeomAbs_Intersection);
+            if (!mos.IsDone() || mos.Shape().IsNull()) throw std::runtime_error(why);
+            TopExp_Explorer shells(mos.Shape(), TopAbs_SHELL);
+            if (!shells.More()) throw std::runtime_error(why);
+            const TopoDS_Shell shell = TopoDS::Shell(shells.Current());
+            shells.Next();
+            if (shells.More() || !BRep_Tool::IsClosed(shell)) throw std::runtime_error(why);
+            TopoDS_Solid grown = BRepBuilderAPI_MakeSolid(shell).Solid();
+            if (volume(grown) < 0) grown.Reverse();
+
+            BRepExtrema_DistShapeShape gap(outer, shell);
+            if (!BRepCheck_Analyzer(grown).IsValid() || volume(grown) <= volume(solid) || !gap.IsDone() || gap.Value() < c - 1.0e-3)
+                throw std::runtime_error(why);
+            bld.Add(out, grown);
+        }
+    } catch (const Standard_Failure&) {   // not a std::exception before OCCT 8
+        throw std::runtime_error(why);
+    }
+    if (count == 0) throw std::runtime_error(_u8L("boolean: clearance needs a solid tool body"));
+    return out;
+}
+
 void CadDocument::apply_boolean(std::vector<CadBody>& bodies, const CadFeature& f) const
 {
     const int nb   = int(bodies.size());
@@ -4503,10 +4548,13 @@ void CadDocument::apply_boolean(std::vector<CadBody>& bodies, const CadFeature& 
     const TopoDS_Shape A = bodies[tgt].shape;          // target survives
     const TopoDS_Shape B = bodies[tool].shape;         // tool, consumed unless kept
     if (A.IsNull() || B.IsNull()) throw std::runtime_error("boolean: a body has no geometry");
+    if (!(f.bool_clearance >= 0.0)) throw std::runtime_error(_u8L("boolean: the clearance cannot be negative"));
+    if (f.bool_clearance > 0.0 && f.mode != BooleanMode::Cut)
+        throw std::runtime_error(_u8L("boolean: a clearance only applies to Subtract"));
 
     NCollection_List<TopoDS_Shape> args, tools;
     args.Append(A);
-    tools.Append(B);
+    tools.Append(f.bool_clearance > 0.0 ? grow_tool(B, f.bool_clearance) : B);
     auto run = [&](BRepAlgoAPI_BooleanOperation& bop) -> TopoDS_Shape {
         bop.SetArguments(args);
         bop.SetTools(tools);

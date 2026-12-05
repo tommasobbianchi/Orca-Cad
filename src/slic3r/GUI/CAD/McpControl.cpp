@@ -365,13 +365,14 @@ json describe_tools_core()
                      json{{"name", "y"},            {"type", "number"}, {"unit", "mm"}, {"default", 0}, {"description", "in the sketch plane's frame (origin = describe_scene.modeling_origin), NOT world"}},
                      json{{"name", "plane"},        {"type", "string"}, {"enum", json::array({"XY", "XZ", "YZ"})}, {"default", "XY"}},
                  })}},
-            json{{"name", "boolean"}, {"summary", "Combine two bodies: union | subtract (tool from target) | intersect."},
+            json{{"name", "boolean"}, {"summary", "Combine two bodies: union | subtract (tool from target) | intersect. Subtract with clearance cuts a pocket for the tool with a fit gap; the tool body is unchanged."},
                  {"params", json::array({
                      json{{"name", "op"},        {"type", "string"}, {"enum", json::array({"union", "subtract", "intersect"})}, {"default", "subtract"}},
                      json{{"name", "target"},    {"type", "integer"}, {"default", 0}},
                      json{{"name", "tool"},      {"type", "integer"}, {"default", 1}},
                      json{{"name", "keep_tool"}, {"type", "boolean"}, {"default", false}},
-                     json{{"name", "tolerance"}, {"type", "number"}, {"unit", "mm"}, {"default", 0}},
+                     json{{"name", "tolerance"}, {"type", "number"}, {"unit", "mm"}, {"default", 0}, {"description", "OCCT fuzzy value for near-coincident faces; not a gap"}},
+                     json{{"name", "clearance"}, {"type", "number"}, {"unit", "mm"}, {"default", 0}, {"description", "subtract only: cut as if every face of the tool were moved out by this much. Bind with {\"bool_clearance\": expr}"}},
                  })}},
             json{{"name", "pattern"}, {"summary", "Replicate a body: linear (count along a plane axis at spacing) or circular (count over an angle about the plane normal)."},
                  {"params", json::array({
@@ -1772,13 +1773,14 @@ json action_boolean(DesignPanel* panel, const json& params)
     const int tool   = body_of("tool", 1);
     const bool keep  = params.value("keep_tool", false);
     const double tol = params.value("tolerance", 0.0);
+    const double clearance = params.value("clearance", 0.0);
     CadDocument& doc = panel->mcp_doc();
     int n = int(doc.bodies.size());
     if (target < 0 || target >= n || tool < 0 || tool >= n)
         throw std::runtime_error("target/tool body index out of range (have " + std::to_string(n) + ")");
     if (target == tool) throw std::runtime_error("target and tool must differ");
     doc.checkpoint();
-    int b = doc.add_boolean(m, target, tool, keep, tol, -1, -1, "Boolean");
+    int b = doc.add_boolean(m, target, tool, keep, tol, -1, -1, "Boolean", clearance);
     bool ok = doc.recompute();
     if (!ok) { const std::string why = doc.error; doc.undo(); doc.error = why; }
     panel->mcp_after_change();

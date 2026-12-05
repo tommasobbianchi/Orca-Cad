@@ -108,6 +108,7 @@ template<class V, class F> void cad_fields_boolean_cut_mirror(V& v, F& f)
     v(f.bool_tool_body); v(f.bool_keep_tool); v(f.bool_tolerance); v(f.bool_target_face); v(f.bool_tool_face);
     v(f.cut_offset); v(f.cut_flip); v(f.cut_keep_upper); v(f.cut_keep_lower); v(f.cut_face_body); v(f.cut_face);
     v(f.mirror_keep_original);
+    v(f.bool_clearance);   // appended: an older recipe's group ends before it and loads 0
 }
 template<class V, class F> void cad_fields_helix_xf_thicken(V& v, F& f)
 {

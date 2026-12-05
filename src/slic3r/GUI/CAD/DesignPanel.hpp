@@ -1038,6 +1038,7 @@ private:
     int               m_bool_next_slot{0};
     ToggleField*         m_bool_keep{nullptr};          // keep the tool body after the op
     NumField* m_bool_tol{nullptr};           // OCCT fuzzy tolerance (mm); robust cut on near-coincident faces
+    NumField* m_bool_clearance{nullptr};     // Subtract only: fit gap around the tool (mm), CadFeature::bool_clearance
 
     // Plane Cut (split-by-plane): a reference plane + offset splits the target body into
     // two separate bodies (both pieces kept).

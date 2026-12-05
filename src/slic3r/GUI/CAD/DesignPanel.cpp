@@ -2289,6 +2289,9 @@ DesignPanel::DesignPanel(wxWindow* parent)
     
         m_bool_tol->Bind(wxEVT_SPINCTRLDOUBLE, [this](wxSpinDoubleEvent&) { refresh_preview(); });
     c_m_box_boolean->row(_L("Tolerance"), m_bool_tol);
+    m_bool_clearance = c_m_box_boolean->make_spin(0.0, 0.0, 100.0);   // Subtract only: the fit gap around the tool
+    m_bool_clearance->Bind(wxEVT_SPINCTRLDOUBLE, [this](wxSpinDoubleEvent&) { refresh_preview(); });
+    c_m_box_boolean->row(_L("Clearance"), m_bool_clearance);
     m_bool_keep = c_m_box_boolean->make_check();
     
         m_bool_keep->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent&) { refresh_preview(); });
@@ -7225,7 +7228,7 @@ void DesignPanel::on_add_boolean()
     m_feature_counter++;
     m_doc.add_boolean(op, m_bool_target->GetSelection(), m_bool_tool->GetSelection(),
                       m_bool_keep->GetValue(), m_bool_tol->GetValue(), -1, -1,
-                      feature_name(_L("Boolean")));
+                      feature_name(_L("Boolean")), op == BooleanMode::Cut ? m_bool_clearance->GetValue() : 0.0);
     if (!recompute_guarded(_L("Rebuilding model…")))
         set_status(StatusKind::Error, wxString::Format(_L("The model could not be rebuilt: %s"), kernel_error_text(m_doc.error)));
     else
@@ -11268,6 +11271,7 @@ void DesignPanel::load_feature_into_dialog(const CadFeature& f)
             m_bool_tool->SetSelection(f.bool_tool_body);
         m_bool_keep->SetValue(f.bool_keep_tool);
         m_bool_tol->SetValue(f.bool_tolerance);
+        m_bool_clearance->SetValue(f.bool_clearance);
         break;
     case CadFeatureType::Cut:
         // Same as-of-timeline reasoning as Boolean: a Cut splits one body into two, so the
@@ -12060,6 +12064,7 @@ CadFeature DesignPanel::build_candidate(Tool t) const
         f.bool_tool_body = m_bool_tool->GetSelection();
         f.bool_keep_tool = m_bool_keep->GetValue();
         f.bool_tolerance = m_bool_tol->GetValue();   // OCCT fuzzy: robust cut on near-coincident faces
+        f.bool_clearance = f.mode == BooleanMode::Cut ? m_bool_clearance->GetValue() : 0.0;
         break;
     }
     case Tool::Cut:
@@ -12448,6 +12453,7 @@ bool DesignPanel::mcp_card_set(const std::string& key, double v)
     if (key == "law")             { if (!combo(m_dressup_law)) return false; m_dressup_size2->Enable(int(v) == 1); refresh_preview(); return true; }
     if (key == "dressup_type")    { if (!combo(m_dressup_type)) return false; refresh_preview(); return true; }
     if (key == "distance")        return spin(m_distance);
+    if (key == "bool_clearance")  return spin(m_bool_clearance);
     if (key == "mate_a")          { if (!combo(m_mate_cs_a)) return false; refresh_preview(); return true; }
     if (key == "mate_b")          { if (!combo(m_mate_cs_b)) return false; refresh_preview(); return true; }
     if (key == "xf_dx")           return spin(m_xf_dx);
@@ -13961,6 +13967,7 @@ void DesignPanel::refresh_preview()
     if (m_active == Tool::None) { m_viewport->clear_preview(); return; }
     sync_slots();
     if (m_active == Tool::TieRod) { tie_rod_pick_face(); tie_rod_sync(); }
+    if (m_active == Tool::Boolean) m_bool_clearance->Enable(m_bool_op->GetSelection() == 1);   // Subtract
     if (m_active == Tool::Mate) mate_sync();
     {
         const wxString why = missing_reference_text(m_active);
@@ -15160,7 +15167,7 @@ std::vector<std::string> DesignPanel::fields_for_tool(Tool t)
     case T::Plane:            return {"plane_offset", "plane_angle_tilt"};
     case T::Loft:             return {};
     case T::Draft:            return {"draft_angle"};
-    case T::Boolean:          return {};
+    case T::Boolean:          return {"bool_clearance"};
     case T::Cut:              return {};
     case T::SurfaceExtrude:   return {"distance"};
     case T::SurfaceRevolve:   return {"revolve_angle"};

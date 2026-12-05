@@ -1,4 +1,12 @@
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepFilletAPI_MakeChamfer.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepTools.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -2591,7 +2599,7 @@ TEST_CASE("a feature written as v7 reads back with every group intact", "[CadDoc
     f.loft_profile_refs = {0, 2}; f.sweep_path_ref = 1;                   // revolve / sweep / loft
     f.pattern_features = {2}; f.pattern_count2 = 3;                       // pattern
     f.plane_offset = 9; f.coordsys_face_kind = 3;                         // datum
-    f.cut_offset = 2; f.bool_tolerance = 0.1;                             // boolean / cut
+    f.cut_offset = 2; f.bool_tolerance = 0.1; f.bool_clearance = 0.3;     // boolean / cut
     f.xf_angle_deg = 30; f.helix_pitch = 3;                               // helix / transform
     f.mate_cs_a = 1; f.rib_depth = 4; f.project_edges = {7};              // project / rib / mate
     f.sm_ref = 2; f.sm_k = 0.5;                                           // sheet metal
@@ -9633,6 +9641,166 @@ TEST_CASE("A Boolean subtract owns the walls its tool cut", "[CadDocument][highl
     CHECK(made.size() == 2);
     for (const auto& bf : made)
         CHECK(made_face_type(doc, bf) == GeomAbs_Plane);
+}
+
+// ---- Boolean clearance: a pocket derived from the mating part --------------------------------------------------------
+
+// The tie-rod cap in outline: a trapezoid (25 wide at the face, 9 at the nose, 18 long, 8 high), 2 mm plan radius, optionally
+// chamfered 0.4 on both plan-outline loops. Placed with its low corner region at (0,0,0).
+static TopoDS_Shape wedge_cap(bool chamfered)
+{
+    BRepBuilderAPI_MakePolygon poly;
+    for (const gp_Pnt& p : {gp_Pnt(0, -12.5, 0), gp_Pnt(18, -4.5, 0), gp_Pnt(18, 4.5, 0), gp_Pnt(0, 12.5, 0)}) poly.Add(p);
+    poly.Close();
+    TopoDS_Shape s = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(poly.Wire()).Face(), gp_Vec(0, 0, 8)).Shape();
+    BRepFilletAPI_MakeFillet round(s);
+    for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More(); ex.Next()) {
+        BRepAdaptor_Curve c(TopoDS::Edge(ex.Current()));
+        if (std::abs(c.Value(c.FirstParameter()).Z() - c.Value(c.LastParameter()).Z()) > 1) round.Add(2.0, TopoDS::Edge(ex.Current()));
+    }
+    s = round.Shape();
+    if (!chamfered) return s;
+    BRepFilletAPI_MakeChamfer ch(s);
+    for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More(); ex.Next()) {
+        BRepAdaptor_Curve c(TopoDS::Edge(ex.Current()));
+        if (std::abs(c.Value(c.FirstParameter()).Z() - c.Value(c.LastParameter()).Z()) < 0.01) ch.Add(0.4, TopoDS::Edge(ex.Current()));
+    }
+    return ch.Shape();
+}
+
+static CadDocument two_bodies(const TopoDS_Shape& target, const TopoDS_Shape& tool)
+{
+    CadDocument doc;
+    for (const TopoDS_Shape& s : {target, tool}) {
+        CadFeature f;
+        f.type = CadFeatureType::Import; f.name = "in"; f.imported_solid = s;
+        doc.features.push_back(f);
+    }
+    return doc;
+}
+
+static double cap_volume(const TopoDS_Shape& s) { GProp_GProps p; BRepGProp::VolumeProperties(s, p); return p.Mass(); }
+
+// Distance from the middle of every face of the tool to the pocketed body: the gap a person would measure on each face.
+static std::pair<double, double> face_gaps(const TopoDS_Shape& tool, const TopoDS_Shape& pocketed)
+{
+    double lo = 1e9, hi = -1e9;
+    for (TopExp_Explorer ex(tool, TopAbs_FACE); ex.More(); ex.Next()) {
+        const TopoDS_Face f = TopoDS::Face(ex.Current());
+        double u0, u1, v0, v1;
+        BRepTools::UVBounds(f, u0, u1, v0, v1);
+        const gp_Pnt p = BRepAdaptor_Surface(f).Value((u0 + u1) / 2, (v0 + v1) / 2);
+        BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(p).Vertex(), pocketed);
+        // the distance to a solid is 0 inside it: the point must be in the void
+        lo = std::min(lo, d.Value());
+        hi = std::max(hi, d.Value());
+    }
+    return {lo, hi};
+}
+
+TEST_CASE("boolean clearance leaves a uniform gap round a rounded wedge", "[CadDocument][clearance]")
+{
+    for (const bool chamfered : {false, true}) {
+        INFO("chamfered " << chamfered);
+        const TopoDS_Shape block = BRepPrimAPI_MakeBox(gp_Pnt(-10, -20, -5), 40, 40, 18).Shape();
+        const TopoDS_Shape cap   = wedge_cap(chamfered);
+        for (const double c : {0.2, 0.8}) {
+            CadDocument doc = two_bodies(block, cap);
+            doc.add_boolean(BooleanMode::Cut, 0, 1, true, 0.0, -1, -1, "Pocket", c);
+            REQUIRE(doc.recompute());
+            REQUIRE(doc.error.empty());
+            REQUIRE(doc.bodies.size() == 2);
+            CHECK(BRepCheck_Analyzer(doc.bodies[0].shape).IsValid());
+            // keep_tool: the tool body is the cap, not the grown copy
+            CHECK(cap_volume(doc.bodies[1].shape) == Approx(cap_volume(cap)).epsilon(1e-9));
+            const auto [lo, hi] = face_gaps(cap, doc.bodies[0].shape);
+            INFO("clearance " << c << " gap " << lo << " .. " << hi);
+            CHECK(lo == Approx(c).margin(1e-3));
+            CHECK(hi == Approx(c).margin(1e-3));
+        }
+    }
+}
+
+TEST_CASE("boolean clearance zero is the plain subtract", "[CadDocument][clearance]")
+{
+    const TopoDS_Shape block = BRepPrimAPI_MakeBox(gp_Pnt(-10, -20, -5), 40, 40, 18).Shape();
+    const TopoDS_Shape cap   = wedge_cap(true);
+    CadDocument doc = two_bodies(block, cap);
+    doc.add_boolean(BooleanMode::Cut, 0, 1, false, 0.0, -1, -1, "Cut", 0.0);
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.bodies.size() == 1);
+    CHECK(cap_volume(doc.bodies[0].shape) == Approx(cap_volume(block) - cap_volume(cap)).epsilon(1e-9));
+}
+
+TEST_CASE("boolean clearance follows a variable and a moved tool", "[CadDocument][clearance]")
+{
+    const TopoDS_Shape block = BRepPrimAPI_MakeBox(gp_Pnt(-10, -20, -5), 60, 40, 18).Shape();
+    const TopoDS_Shape cap   = wedge_cap(true);
+    CadDocument doc = two_bodies(block, cap);
+    doc.variables = {{"fit", "0.3"}};
+    const int cut = doc.add_boolean(BooleanMode::Cut, 0, 1, true, 0.0, -1, -1, "Pocket", 0.1);
+    doc.features[cut].expr["bool_clearance"] = "fit";
+    REQUIRE(doc.recompute());
+    CHECK(face_gaps(cap, doc.bodies[0].shape).first == Approx(0.3).margin(1e-3));
+    doc.variables["fit"] = "0.6";
+    REQUIRE(doc.recompute());
+    CHECK(face_gaps(cap, doc.bodies[0].shape).first == Approx(0.6).margin(1e-3));
+
+    gp_Trsf move; move.SetTranslation(gp_Vec(12, 0, 0));
+    const TopoDS_Shape moved = BRepBuilderAPI_Transform(cap, move, true).Shape();
+    doc.features[1].imported_solid = moved;   // edit the tool: the pocket follows
+    REQUIRE(doc.recompute());
+    const auto [lo, hi] = face_gaps(moved, doc.bodies[0].shape);
+    CHECK(lo == Approx(0.6).margin(1e-3));
+    CHECK(hi == Approx(0.6).margin(1e-3));
+
+    CadDocument back;
+    REQUIRE(back.deserialize_recipe(doc.serialize_recipe()));
+    CHECK(back.features[cut].bool_clearance == Approx(0.6));
+    CHECK(back.features[cut].expr.at("bool_clearance") == "fit");
+}
+
+TEST_CASE("an older boolean group, without the clearance, loads as no clearance", "[CadDocument][clearance][recipe]")
+{
+    CadFeature old;
+    old.type = CadFeatureType::Boolean; old.bool_tolerance = 0.25; old.bool_keep_tool = true; old.bool_clearance = 9;
+    std::string bytes = cad_group_bytes(GroupBooleanCutMirror, old);
+    bytes.resize(bytes.size() - sizeof(double));   // what a build before the field wrote
+    std::ostringstream o;
+    {
+        cereal::BinaryOutputArchive ar(o);
+        ar(CadFeatureType::Boolean, std::string("b"), true, uint16_t(1), uint16_t(GroupBooleanCutMirror), uint32_t(bytes.size()));
+        ar(cereal::binary_data(bytes.data(), bytes.size()));
+    }
+    CadFeature g;
+    std::istringstream is(o.str());
+    cereal::BinaryInputArchive a(is);
+    cad_load_feature(a, g);
+    CHECK(g.bool_tolerance == Approx(0.25));
+    CHECK(g.bool_keep_tool);
+    CHECK(g.bool_clearance == 0.0);
+}
+
+TEST_CASE("boolean clearance refuses what it cannot do", "[CadDocument][clearance]")
+{
+    const TopoDS_Shape block = BRepPrimAPI_MakeBox(gp_Pnt(-10, -20, -5), 40, 40, 18).Shape();
+    auto refused = [&](const TopoDS_Shape& tool, BooleanMode mode, double c, const std::string& why) {
+        CadDocument doc = two_bodies(block, tool);
+        doc.add_boolean(mode, 0, 1, false, 0.0, -1, -1, "Bad", c);
+        const bool ok = doc.recompute();
+        INFO(why << " -> " << doc.error);
+        CHECK_FALSE(ok);
+        CHECK(doc.error.find(why) != std::string::npos);
+    };
+    refused(wedge_cap(false), BooleanMode::Add, 0.4, "only applies to Subtract");
+    refused(wedge_cap(false), BooleanMode::Intersect, 0.4, "only applies to Subtract");
+    refused(wedge_cap(false), BooleanMode::Cut, -0.4, "cannot be negative");
+    TopExp_Explorer face(wedge_cap(false), TopAbs_FACE);
+    refused(face.Current(), BooleanMode::Cut, 0.4, "needs a solid tool");
+    // A U with a 1 mm slot: growing 2 mm per side closes the slot over itself.
+    const TopoDS_Shape u = BRepAlgoAPI_Cut(BRepPrimAPI_MakeBox(10., 10., 8.).Shape(),
+                                           BRepPrimAPI_MakeBox(gp_Pnt(4.5, 3, -1), 1, 12, 10).Shape()).Shape();
+    refused(u, BooleanMode::Cut, 2.0, "cannot be offset");
 }
 
 TEST_CASE("A hole owns its bore", "[CadDocument][highlight]")

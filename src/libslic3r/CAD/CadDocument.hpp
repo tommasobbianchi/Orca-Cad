@@ -342,6 +342,9 @@ struct CadFeature {
     int    bool_tool_body{-1};
     bool   bool_keep_tool{false};
     double bool_tolerance{0.0};
+    // Subtract only: the tool is cut as if every face were moved out along its normal by this much (a fit gap). The tool body
+    // itself is not changed. Not the fuzzy `bool_tolerance`. Persisted in the v7 boolean group only.
+    double bool_clearance{0.0};
     int    bool_target_face{-1};   // global face id on the target body to mate (-1 = none)
     int    bool_tool_face{-1};     // global face id on the tool body to mate (-1 = none)
 
@@ -935,7 +938,7 @@ public:
     // Intersect=common; New invalid). target survives, tool is consumed unless keep_tool.
     // tolerance = OCCT fuzzy value; target_face/tool_face (-1 = none) drive the per-face snap+merge.
     int  add_boolean(BooleanMode op, int target_body, int tool_body, bool keep_tool,
-                     double tolerance, int target_face, int tool_face, const std::string& name);
+                     double tolerance, int target_face, int tool_face, const std::string& name, double clearance = 0.0);
     // Plane Cut (Onshape split-by-plane): trim target_body by the plane (origin offset along
     // its normal by `offset`, normal flipped iff `flip`). keep_upper/keep_lower select the
     // +normal / -normal half; both => the body is split into two coexisting bodies.
