@@ -1525,6 +1525,7 @@ private:
     //BBS: GUI refactor: adjust main toolbar position
     bool _render_orient_menu(float left, float right, float bottom, float top);
     void _render_arrange_menu(float left, float right, float bottom, float top);
+    float _navigator_top();
     void _render_3d_navigator();
 
     void _update_volumes_hover_state();

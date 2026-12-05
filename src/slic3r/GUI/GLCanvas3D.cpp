@@ -2117,6 +2117,12 @@ float GLCanvas3D::get_canvas_toolbar_right() const
     return (left + 2.f * CANVAS_TOOLBAR_PADDING + CANVAS_TOOLBAR_BUTTON) * sc;
 }
 
+// The top corners start below whatever covers the canvas top: the main toolbar (Prepare), or the host's inset (Design).
+float GLCanvas3D::_navigator_top()
+{
+    return std::max(m_navigator_top_inset, m_main_toolbar.is_enabled() ? m_main_toolbar.get_height() : 0.f);
+}
+
 bool GLCanvas3D::navigator_right() const  { return wxGetApp().navigator_right(); }
 bool GLCanvas3D::navigator_bottom() const { return wxGetApp().navigator_bottom(); }
 
@@ -6492,7 +6498,7 @@ void GLCanvas3D::_render_3d_navigator()
     // The corner is a preference, the same in Prepare and Design; on the left, Design starts past its panel.
     const float nav_size           = NAVIGATOR_SIZE * sc;
     const float viewManipulateLeft = wxGetApp().navigator_right() ? io.DisplaySize.x - nav_size : m_navigator_left_inset;
-    const float viewManipulateTop  = wxGetApp().navigator_bottom() ? io.DisplaySize.y - nav_size : m_navigator_top_inset;
+    const float viewManipulateTop  = wxGetApp().navigator_bottom() ? io.DisplaySize.y - nav_size : _navigator_top();
     const float camDistance        = 8.f;
 
     Camera&     camera           = wxGetApp().plater()->get_camera();
@@ -10260,7 +10266,7 @@ void GLCanvas3D::_render_canvas_toolbar()
     const float   nav_w     = wxGetApp().show_3d_navigator() ? NAVIGATOR_SIZE * sc : CANVAS_TOOLBAR_MARGIN * sc;
     Vec2i32       pos       = {
         int(at_right ? float(get_canvas_size().get_width()) - tb_w - nav_w : m_navigator_left_inset + nav_w),
-        int(at_bottom ? float(get_canvas_size().get_height()) - margin.y : m_navigator_top_inset + margin.y)
+        int(at_bottom ? float(get_canvas_size().get_height()) - margin.y : _navigator_top() + margin.y)
     };
     bool          zoom_btn = wxGetApp().show_canvas_zoom_button();
 
