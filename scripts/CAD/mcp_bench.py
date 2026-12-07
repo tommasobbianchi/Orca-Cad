@@ -200,7 +200,7 @@ def family_S_T_I():
         e = call('extrude', {'width': 10, 'height': 10, 'distance': 5, 'boolean': 'new'})['extrude_index']
         before = task_signature()
         for i in range(3): call('extrude', {'width': 4, 'height': 4, 'distance': 2 + i, 'boolean': 'new'})
-        for i in range(3): call('undo')
+        for i in range(3): call('undo', {'discard_changes': True})
         metric('I2', int(task_signature() == before), 1, '==', 'three features added then three undos: state identical', critical=True)
         for i in range(3): call('redo')
         metric('I3', int(len(call('inspect_design')['bodies']) == 4), 1, '==', 'redo brings the three bodies back', critical=True)

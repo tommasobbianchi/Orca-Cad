@@ -131,6 +131,75 @@ check("the refused delete changes nothing", types() == before, types())
 call("ui.tree", event="delete", row=2)
 check("deleting one feature of three is an ordinary delete", types() == before[:2], types())
 
+# --- undo is not a way to start over -----------------------------------------------------------
+def boxes(n):
+    call("new_document", fresh=True, discard_changes=True)
+    for i in range(n):
+        call("primitive", shape="box", at=[15 * i, 0, 0], width=10, depth=10, height=5, boolean="new")
+
+
+def bodies():
+    return len(call("inspect_design", measure=False)["bodies"])
+
+
+boxes(6)
+full, n, step = types(), len(types()), len(types()) // 6
+# the reset loop of a client script: undo until one body is left, reading in between and ignoring the replies
+why, done = None, 0
+for _ in range(30):
+    if bodies() <= 1:
+        break
+    why = refusal("undo")
+    if why:
+        break
+    done += 1
+check("a run of undo calls stops at half the design", why is not None and len(types()) >= n / 2, (done, len(types()), why))
+check("the refusal says what to do instead", why is not None and all(
+    w in why for w in ("fillet", "set_feature_expr", "rebuild", "redo", "discard_changes")), why)
+check("asking again is refused again", refusal("undo") is not None and len(types()) == n - done * step, types())
+for _ in range(done):
+    call("redo")
+check("redo brings back what the run removed", types() == full, types())
+
+boxes(8)
+for _ in range(4):
+    call("undo")
+check("half the design can be undone", len(types()) == 4 * step, types())
+call("primitive", shape="box", at=[200, 0, 0], width=10, depth=10, height=5, boolean="new")
+call("undo")
+call("undo")
+check("a new feature starts the count again", len(types()) == 3 * step, types())
+
+boxes(6)
+depth = call("inspect_design", measure=False)["undo_depth"]
+why = refusal("batch", commands=[{"command": "undo", "params": {}}] * 5)
+check("undos inside batch are counted", why is not None or types() == full, (why, types()))
+check("the refused batch leaves design and undo history as they were",
+      types() == full and call("inspect_design", measure=False)["undo_depth"] == depth,
+      (types(), call("inspect_design", measure=False)["undo_depth"], depth))
+for _ in range(5):
+    call("undo", discard_changes=True)
+check("with discard_changes the user's undos go through", len(types()) == n - 5 * step, types())
+boxes(1)
+call("undo")
+check("a design of one step can be undone", types() == [], types())
+
+boxes(1)
+call("nut_trap", designation="M3", x=0, y=0, plane="XY", bolt=True)
+grown = len(types())
+reply = raw("undo")
+check("one undo of one step that added several features is never refused",
+      grown - step >= 3 and "error" not in reply and len(types()) == step, (grown, len(types()), reply.get("error")))
+
+# --- a refused fillet says what to try -----------------------------------------------------------
+boxes(1)
+before = types()
+for verb, size in (("fillet", "radius"), ("chamfer", "distance")):
+    why = refusal(verb, body=0, where={"extreme": "max_z", "kind": "line"}, **{size: 50})
+    check(f"a refused {verb} says to use a smaller {size} and keep the part",
+          why is not None and "smaller " + size in why and "rebuild" in why, why)
+    check(f"the refused {verb} changes nothing", types() == before, types())
+
 # --- the agent is told to edit ------------------------------------------------------------------
 tools = {t["name"]: t.get("summary", "") for t in call("describe_tools")["tools"]}
 check("set_feature_expr says it sets a value", "set" in tools["set_feature_expr"].lower().split("bind")[0], tools["set_feature_expr"])

@@ -630,8 +630,8 @@ json describe_tools_core()
                      json{{"name", "drop_to_bed"}, {"type", "boolean"}, {"description", "set each body's lowest point on z=0"}},
                      json{{"name", "plate"}, {"type", "object"}, {"description", "{gap: mm}: lay the bodies out in a row on the bed, dropped to z=0"}},
                  })}},
-            json{{"name", "undo"}, {"summary", "Undo the last feature-level change (one step per user action). ok is true even when there was nothing to undo; check `did`."},
-                 {"params", json::array()}},
+            json{{"name", "undo"}, {"summary", "Undo the last feature-level change (one step per user action). ok is true even when there was nothing to undo; check `did`. Not a way to start over: from the third undo in a row, one that would leave more than half the features removed (and at least three) is refused."},
+                 {"params", json::array({json{{"name", "discard_changes"}, {"type", "boolean"}, {"default", false}, {"description", "only when the user wants those features gone"}}})}},
             json{{"name", "redo"}, {"summary", "Redo the last undone change."},
                  {"params", json::array()}},
             json{{"name", "batch"}, {"summary", "Run several tool calls in one turn. Stops at the first error, or when time_budget_s (default 30) is used up, and (rollback=true) restores the features and variables it started with. Sketch-session calls are not rolled back, so commit sketches inside the batch."},
@@ -1546,6 +1546,12 @@ std::vector<int> edge_ids_arg(DesignPanel* panel, const json& params, const char
     return ids;
 }
 
+std::string dressup_hint(const std::string& why, const char* size_name)
+{
+    return why + ". Nothing was changed. Try a smaller " + size_name + ", or fewer edges per call to find the one that refuses (select_topology "
+           "lists them with their ids). Keep the part as it is: do not undo or rebuild it";
+}
+
 json action_fillet(DesignPanel* panel, const json& params)
 {
     const std::vector<int> edges = edge_ids_arg(panel, params, "fillet");
@@ -1587,7 +1593,7 @@ json action_fillet(DesignPanel* panel, const json& params)
         }
     }
     bool ok = doc.recompute();
-    if (!ok) { const std::string why = doc.error; doc.undo(); doc.error = why; }
+    if (!ok) { const std::string why = dressup_hint(doc.error, "radius"); doc.undo(); doc.error = why; }
     panel->mcp_after_change();
     return json{{"ok", ok}, {"fillet_index", f}, {"body", bi < 0 ? int(doc.bodies.size()) - 1 : bi},
                 {"bodies", int(doc.bodies.size())}, {"error", doc.error}};
@@ -1605,7 +1611,7 @@ json action_chamfer(DesignPanel* panel, const json& params)
     int c = doc.add_chamfer(dist, edges, "Chamfer");
     if (bi >= 0) doc.features[c].target_body = bi;   // edge id resolved against THIS body's shape
     bool ok = doc.recompute();
-    if (!ok) { const std::string why = doc.error; doc.undo(); doc.error = why; }
+    if (!ok) { const std::string why = dressup_hint(doc.error, "distance"); doc.undo(); doc.error = why; }
     panel->mcp_after_change();
     return json{{"ok", ok}, {"chamfer_index", c}, {"body", bi < 0 ? int(doc.bodies.size()) - 1 : bi},
                 {"bodies", int(doc.bodies.size())}, {"error", doc.error}};
@@ -6593,7 +6599,32 @@ json undo_redo_state(DesignPanel* panel, bool did)
     return json{{"ok", true}, {"did", did}, {"features", int(doc.features.size())}, {"bodies", int(doc.bodies.size())},
                 {"undo_depth", int(doc.undo_depth())}, {"redo_depth", int(doc.redo_depth())}, {"error", doc.error}};
 }
-json action_undo(DesignPanel* panel, const json&) { bool did; { PhaseLog t("undo"); did = panel->mcp_doc().undo(); } panel->mcp_after_change(); return undo_redo_state(panel, did); }
+// A client that "starts over" with `while ...: undo` and replays its script loses the history the user edits, so a run of undo calls
+// may take away at most half of the features it started from. The first two steps always go through (one step can add many features),
+// and so does a run that removes two features or fewer. The run starts again after anything
+// else that moved the history: a new change checkpoints; a redo, an open or the user's own Ctrl+Z change the depth. Reads do not.
+struct UndoRun { uint64_t checkpoints{0}; size_t depth{0}; int features{0}; int steps{0}; };
+UndoRun g_undo_run;
+
+json action_undo(DesignPanel* panel, const json& params)
+{
+    CadDocument& doc = panel->mcp_doc();
+    UndoRun& run = g_undo_run;
+    if (run.steps == 0 || doc.checkpoint_count != run.checkpoints || doc.undo_depth() != run.depth)
+        run = {doc.checkpoint_count, doc.undo_depth(), int(doc.features.size()), 0};
+    const int left = doc.undo_features(), gone = run.features - left;
+    if (left >= 0 && run.steps >= 2 && gone >= 3 && 2 * gone > run.features && !params.value("discard_changes", false))
+        throw std::runtime_error("undo refused: this run of undo calls would take the design from " + std::to_string(run.features) + " features to "
+                                 + std::to_string(left) + ". Do not undo and rebuild: to add a fillet call fillet on the design as it is; to change a value "
+                                 "use set_feature_expr (list_fields shows the values). redo " + std::to_string(run.steps) + " times brings back what this run "
+                                 "removed. Only when the user wants those features gone, pass discard_changes:true");
+    bool did;
+    { PhaseLog t("undo"); did = doc.undo(); }
+    run.depth = doc.undo_depth();
+    ++run.steps;
+    panel->mcp_after_change();
+    return undo_redo_state(panel, did);
+}
 json action_redo(DesignPanel* panel, const json&) { bool did; { PhaseLog t("redo"); did = panel->mcp_doc().redo(); } panel->mcp_after_change(); return undo_redo_state(panel, did); }
 
 // One call that answers "what is the state of this design": scene + variables + per-body mass properties and
@@ -6686,6 +6717,7 @@ json action_batch(DesignPanel* panel, const json& params)
     }
     bool undone = false;
     if (!failed.is_null() && rollback) {
+        while (doc.undo_depth() < undo_at_start && doc.redo()) {}   // an undo inside the batch is taken back too
         doc.features = saved_features;
         doc.variables = saved_variables;
         doc.drop_undo_to(undo_at_start);   // the steps the failed batch pushed describe a history that no longer happened
