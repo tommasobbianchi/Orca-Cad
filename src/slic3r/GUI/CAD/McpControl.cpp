@@ -630,8 +630,8 @@ json describe_tools_core()
                      json{{"name", "drop_to_bed"}, {"type", "boolean"}, {"description", "set each body's lowest point on z=0"}},
                      json{{"name", "plate"}, {"type", "object"}, {"description", "{gap: mm}: lay the bodies out in a row on the bed, dropped to z=0"}},
                  })}},
-            json{{"name", "undo"}, {"summary", "Undo the last feature-level change (one step per user action). ok is true even when there was nothing to undo; check `did`. Not a way to start over: from the third undo in a row, one that would leave more than half the features removed (and at least three) is refused."},
-                 {"params", json::array({json{{"name", "discard_changes"}, {"type", "boolean"}, {"default", false}, {"description", "only when the user wants those features gone"}}})}},
+            json{{"name", "undo"}, {"summary", "Undo the last feature-level change (one step per user action). ok is true even when there was nothing to undo; check `did`. Not a way to start over: the third undo in a row is refused (to change something, edit the feature)."},
+                 {"params", json::array({json{{"name", "discard_changes"}, {"type", "boolean"}, {"default", false}, {"description", "only when the user wants more than two steps undone"}}})}},
             json{{"name", "redo"}, {"summary", "Redo the last undone change."},
                  {"params", json::array()}},
             json{{"name", "batch"}, {"summary", "Run several tool calls in one turn. Stops at the first error, or when time_budget_s (default 30) is used up, and (rollback=true) restores the features and variables it started with. Sketch-session calls are not rolled back, so commit sketches inside the batch."},
@@ -6599,11 +6599,10 @@ json undo_redo_state(DesignPanel* panel, bool did)
     return json{{"ok", true}, {"did", did}, {"features", int(doc.features.size())}, {"bodies", int(doc.bodies.size())},
                 {"undo_depth", int(doc.undo_depth())}, {"redo_depth", int(doc.redo_depth())}, {"error", doc.error}};
 }
-// A client that "starts over" with `while ...: undo` and replays its script loses the history the user edits, so a run of undo calls
-// may take away at most half of the features it started from. The first two steps always go through (one step can add many features),
-// and so does a run that removes two features or fewer. The run starts again after anything
-// else that moved the history: a new change checkpoints; a redo, an open or the user's own Ctrl+Z change the depth. Reads do not.
-struct UndoRun { uint64_t checkpoints{0}; size_t depth{0}; int features{0}; int steps{0}; };
+// A client that "starts over" with `while ...: undo` and replays its script loses the history the user edits, so the third undo in a
+// row is refused, whatever it would remove. The run starts again after anything else that moved the history: a new change checkpoints;
+// a redo, an open or the user's own Ctrl+Z change the depth. Reads do not. With nothing to undo the call stays a plain did:false.
+struct UndoRun { uint64_t checkpoints{0}; size_t depth{0}; int steps{0}; };
 UndoRun g_undo_run;
 
 json action_undo(DesignPanel* panel, const json& params)
@@ -6611,13 +6610,12 @@ json action_undo(DesignPanel* panel, const json& params)
     CadDocument& doc = panel->mcp_doc();
     UndoRun& run = g_undo_run;
     if (run.steps == 0 || doc.checkpoint_count != run.checkpoints || doc.undo_depth() != run.depth)
-        run = {doc.checkpoint_count, doc.undo_depth(), int(doc.features.size()), 0};
-    const int left = doc.undo_features(), gone = run.features - left;
-    if (left >= 0 && run.steps >= 2 && gone >= 3 && 2 * gone > run.features && !params.value("discard_changes", false))
-        throw std::runtime_error("undo refused: this run of undo calls would take the design from " + std::to_string(run.features) + " features to "
-                                 + std::to_string(left) + ". Do not undo and rebuild: to add a fillet call fillet on the design as it is; to change a value "
-                                 "use set_feature_expr (list_fields shows the values). redo " + std::to_string(run.steps) + " times brings back what this run "
-                                 "removed. Only when the user wants those features gone, pass discard_changes:true");
+        run = {doc.checkpoint_count, doc.undo_depth(), 0};
+    if (run.steps >= 2 && doc.can_undo() && !params.value("discard_changes", false))
+        throw std::runtime_error("undo refused: " + std::to_string(run.steps) + " undos in a row have already run. Do not undo and rebuild: to add a "
+                                 "fillet call fillet on the design as it is; to change a value use set_feature_expr (list_fields shows the values). redo "
+                                 + std::to_string(run.steps) + " times brings back what this run removed. Only when the user wants more steps undone, "
+                                 "pass discard_changes:true");
     bool did;
     { PhaseLog t("undo"); did = doc.undo(); }
     run.depth = doc.undo_depth();

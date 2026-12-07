@@ -142,6 +142,10 @@ def bodies():
     return len(call("inspect_design", measure=False)["bodies"])
 
 
+def depth():
+    return call("inspect_design", measure=False)["undo_depth"]
+
+
 boxes(6)
 full, n, step = types(), len(types()), len(types()) // 6
 # the reset loop of a client script: undo until one body is left, reading in between and ignoring the replies
@@ -153,36 +157,44 @@ for _ in range(30):
     if why:
         break
     done += 1
-check("a run of undo calls stops at half the design", why is not None and len(types()) >= n / 2, (done, len(types()), why))
-check("the refusal says what to do instead", why is not None and all(
-    w in why for w in ("fillet", "set_feature_expr", "rebuild", "redo", "discard_changes")), why)
-check("asking again is refused again", refusal("undo") is not None and len(types()) == n - done * step, types())
-for _ in range(done):
-    call("redo")
+check("two undos in a row pass and the third is refused, however little it removes",
+      why is not None and done == 2 and len(types()) == n - 2 * step, (done, len(types()), why))
+check("the refusal says what to do instead and how to restore", why is not None and all(
+    w in why for w in ("fillet", "set_feature_expr", "rebuild", "redo 2 times", "discard_changes")), why)
+check("asking again is refused again", refusal("undo") is not None and len(types()) == n - 2 * step, types())
+call("redo")
+call("redo")
 check("redo brings back what the run removed", types() == full, types())
 
 boxes(8)
-for _ in range(4):
-    call("undo")
-check("half the design can be undone", len(types()) == 4 * step, types())
+call("undo")
+call("undo")
+call("redo")
+call("undo")
+call("undo")
+check("a redo starts the count again", len(types()) == 5 * step, types())
 call("primitive", shape="box", at=[200, 0, 0], width=10, depth=10, height=5, boolean="new")
 call("undo")
 call("undo")
-check("a new feature starts the count again", len(types()) == 3 * step, types())
+check("a new change starts the count again", len(types()) == 4 * step and refusal("undo") is not None, types())
+for _ in range(3):
+    call("undo", discard_changes=True)
+check("with discard_changes the user's undos go through", len(types()) == step, types())
 
 boxes(6)
-depth = call("inspect_design", measure=False)["undo_depth"]
-why = refusal("batch", commands=[{"command": "undo", "params": {}}] * 5)
-check("undos inside batch are counted", why is not None or types() == full, (why, types()))
-check("the refused batch leaves design and undo history as they were",
-      types() == full and call("inspect_design", measure=False)["undo_depth"] == depth,
-      (types(), call("inspect_design", measure=False)["undo_depth"], depth))
-for _ in range(5):
-    call("undo", discard_changes=True)
-check("with discard_changes the user's undos go through", len(types()) == n - 5 * step, types())
+d = depth()
+why = refusal("batch", commands=[{"command": "undo", "params": {}}] * 3)
+check("a third undo inside batch is refused", why is not None, (why, types()))
+check("the refused batch leaves design and undo history as they were", types() == full and depth() == d, (types(), depth(), d))
+call("batch", commands=[{"command": "undo", "params": {}}] * 2)
+check("two undos inside batch pass", len(types()) == n - 2 * step, types())
+check("and the next one counts them", refusal("undo") is not None, types())
+
 boxes(1)
 call("undo")
-check("a design of one step can be undone", types() == [], types())
+for _ in range(3):
+    r = call("undo")
+check("with nothing to undo the reply stays a normal did:false", r["ok"] and r["did"] is False, r)
 
 boxes(1)
 call("nut_trap", designation="M3", x=0, y=0, plane="XY", bolt=True)
