@@ -13570,12 +13570,23 @@ TreeView DesignPanel::build_tree_view() const
     return v;
 }
 
-void DesignPanel::mcp_tree_event(const std::string& kind, int row)
+std::string DesignPanel::mcp_tree_event(const std::string& kind, int row, bool discard_changes)
 {
     TreeEvent e;
     e.row  = row;
     e.kind = kind == "copy" ? TreeEvent::Copy : kind == "paste" ? TreeEvent::Paste : kind == "delete" ? TreeEvent::Delete : TreeEvent::ToggleEnabled;
+    // An agent's delete that takes most of the design (a sketch carries what is built on it) has to be asked for.
+    if (e.kind == TreeEvent::Delete && !discard_changes && row >= 0 && row < int(m_doc.features.size())) {
+        std::set<int> gone;
+        for (int r : m_tree_multi.count(row) ? tree_selected_rows() : std::vector<int>{ row })
+            for (int i : m_doc.removal_set(r))
+                gone.insert(i);
+        if (gone.size() >= 3 && 2 * gone.size() > m_doc.features.size())
+            return "this delete would erase " + std::to_string(gone.size()) + " of " + std::to_string(m_doc.features.size()) +
+                   " features; to change the design edit it, or pass discard_changes:true when the user wants them gone";
+    }
     apply_tree_events({ e });
+    return {};
 }
 
 void DesignPanel::apply_tree_events(const std::vector<TreeEvent>& evs)

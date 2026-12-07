@@ -50,7 +50,7 @@ def facts(m):
     return {"features": [(f["type"], f["enabled"]) for f in s["features"]], "bodies": len(s["bodies"])}
 
 def setup(m):
-    m.call("new_document")   # a known starting point
+    m.call("new_document", {"discard_changes": True})   # a known starting point
     m.call("sketch_begin", {"plane": "XY"}); m.call("sketch_add", {"rect": [0, 0, 30, 20]}); m.call("sketch_commit")
     m.call("extrude", {"width": 20, "height": 20, "distance": 10, "plane": "XY"})
     m.call("plane", {"base": 0, "offset": 30})

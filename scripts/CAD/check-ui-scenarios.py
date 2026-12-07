@@ -88,7 +88,7 @@ def run(path):
     sc = json.load(open(path))
     name = sc.get("name", os.path.basename(path))
     clear_canvas()
-    call("new_document")
+    call("new_document", discard_changes=True)
     state["mark"] = call("inspect_design")["undo_depth"]
     for i, step in enumerate(sc["steps"]):
         where = "%s step %d (%s)" % (name, i + 1, next(iter(step)))

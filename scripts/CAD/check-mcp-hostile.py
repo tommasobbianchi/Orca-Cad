@@ -57,7 +57,7 @@ JUNK = [None, "x", -1, 0, 1e308, float("nan") if False else 1e-308, [], {}, [[]]
 for name in names:
     if name in SKIP:
         continue
-    raw("new_document")
+    raw("new_document", {"discard_changes": True})
     for j in JUNK:
         for params in ({"body": j}, {"edge": j}, {"face": j}, {"distance": j}, {"width": j, "height": j}, {"profile": j}, {"sketch": j}, {"entities": j},
                        {"constraints": j}, {"commands": j}, {"points": j}, {"plane": j}, {"value": j}, {"name": j, "expr": j}):
@@ -76,7 +76,7 @@ for name in names:
     raw("sketch_cancel")
 
 # 2. a refusal names its owner
-raw("new_document")
+raw("new_document", {"discard_changes": True})
 raw("sketch_begin", {"plane": "XY"})
 r = raw("extrude", {"width": 5, "height": 5, "distance": 5})
 check(r.get("error", {}).get("code") == -32002, "extrude while a sketch is open is refused with -32002")

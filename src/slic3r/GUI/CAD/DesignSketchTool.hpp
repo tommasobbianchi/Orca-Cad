@@ -1045,7 +1045,7 @@ private:
     int upsert_dimension(const DimAnnot& a);
     // The same slot rule for the DRIVING constraint: a Distance and its zero case (recorded as
     // a Coincident) are one dimension, so they replace each other instead of stacking.
-    void bind_typed_expr(int con);   // a value field was just committed with a variable or formula: the dimension follows it
+    void bind_typed_expr(int con, double scale = 1.0);   // a value field was just committed with a variable or formula: the dimension follows it
     int upsert_dimension_constraint(const SketchEntityConstraintDef& c);
     int  place_dimension(DimAnnot a);                                       // create+drive+notify
 public:

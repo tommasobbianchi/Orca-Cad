@@ -62,7 +62,7 @@ def notes_of(res):
 
 def new_shell():
     """100x100x20 box on the bed (z 0..20): body 0."""
-    call("new_document")
+    call("new_document", discard_changes=True)
     call("extrude_rect", width=100, height=100, distance=20)
     time.sleep(0.4)
 

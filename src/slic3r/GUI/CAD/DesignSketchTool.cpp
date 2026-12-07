@@ -1486,6 +1486,18 @@ int DesignSketchTool::upsert_constraint(const SketchEntityConstraintDef& c)
 int DesignSketchTool::upsert_dimension_constraint(const SketchEntityConstraintDef& c)
 {
     using CT = SketchConstraintType;
+    // A radius or a diameter of an entity is one slot, whatever point role its writer gave it (the value field: P0, the
+    // Constrain buttons: Center). The dimension already there keeps its kind and index, so a name or formula on it holds.
+    auto is_size = [](CT t) { return t == CT::Radius || t == CT::Diameter; };
+    for (int i = 0; is_size(c.type) && i < int(m_constraints.size()); ++i)
+        if (is_size(m_constraints[i].type) && m_constraints[i].ea == c.ea) {
+            const double scale = m_constraints[i].type == c.type ? 1.0 : c.type == CT::Diameter ? 0.5 : 2.0;
+            m_constraints[i].value = scale * c.value;
+            // A sketch saved with two sizes of one entity keeps this one.
+            erase_constraints([&](int j, const SketchEntityConstraintDef& d) { return j > i && is_size(d.type) && d.ea == c.ea; });
+            bind_typed_expr(i, scale);
+            return i;
+        }
     const bool zero_case = (c.type == CT::Coincident);
     const bool dist_case = (c.type == CT::Distance || c.type == CT::DistanceX || c.type == CT::DistanceY);
     if (zero_case || dist_case) {
@@ -1505,13 +1517,14 @@ int DesignSketchTool::upsert_dimension_constraint(const SketchEntityConstraintDe
 // While a value field's commit callback runs, what was typed is a number, or a variable / formula over the document's variables. A
 // formula binds the dimension to it (its label then reads the expression); a plain number frees it; a field committed as it opened
 // leaves the binding alone. Every dimension a field can create goes through upsert_dimension_constraint, so this one place covers them.
-void DesignSketchTool::bind_typed_expr(int con)
+void DesignSketchTool::bind_typed_expr(int con, double scale)
 {
     if (inline_editor == nullptr || !inline_editor->in_commit() || inline_editor->last_commit_untouched()) return;
     if (con < 0 || con >= int(m_constraints.size())) return;
     const std::string& ex = inline_editor->last_commit_expr();
     if (!ex.empty()) {
-        m_dim_exprs[con] = { ex, m_constraints[con].value };
+        // a formula typed as a diameter over a stored radius (or the reverse) is bound with the same factor as the value
+        m_dim_exprs[con] = { scale == 1.0 ? ex : "(" + ex + (scale < 1.0 ? ")*0.5" : ")*2"), m_constraints[con].value };
         m_dim_names = true;
     } else {
         m_dim_exprs.erase(con);

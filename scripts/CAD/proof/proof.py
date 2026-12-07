@@ -68,7 +68,7 @@ class App:
             except RuntimeError:
                 pass
             try:
-                self.call("new_document")
+                self.call("new_document", discard_changes=True)
                 return
             except RuntimeError:
                 if attempt == 6:

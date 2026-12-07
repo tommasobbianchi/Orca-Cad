@@ -773,7 +773,7 @@ def run_case(mcp, d):
     recipe = json.load(open(os.path.join(d, "recipe.json")))
     exp = json.load(open(os.path.join(d, "expected.json")))
     try:
-        mcp.call("new_document")
+        mcp.call("new_document", {"discard_changes": True})
         rp = Replay(mcp)
         rp.mo = mcp.call("describe_scene").get("modeling_origin", [0, 0, 0])
         rp.params = {q["name"]: q["expression"] for q in recipe.get("parameters", [])}

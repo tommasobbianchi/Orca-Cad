@@ -41,7 +41,7 @@ for attempt in range(7):   # earlier gate cases may leave a card or sketch open:
     except RuntimeError:
         pass
     try:
-        ce.call("new_document")
+        ce.call("new_document", discard_changes=True)
         break
     except RuntimeError:
         if attempt == 6:

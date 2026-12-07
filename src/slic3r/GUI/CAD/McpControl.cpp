@@ -450,8 +450,9 @@ json describe_tools_core()
                      json{{"name", "points"}, {"type", "array"}, {"description", "[[x,y,z], ...], at least two"}},
                      json{{"name", "smooth"}, {"type", "boolean"}, {"default", false}},
                      json{{"name", "closed"}, {"type", "boolean"}, {"default", false}}})}},
-            json{{"name", "new_document"}, {"summary", "Clear every feature (undoable; fresh:true also forgets the undo history). For test rigs that need a known starting document."},
-                 {"params", json::array({json{{"name", "fresh"}, {"type", "boolean"}, {"default", false}}})}},
+            json{{"name", "new_document"}, {"summary", "Clear every feature and variable, to start a different part. Not a way to change something: edit the feature (set_feature_expr, sketch_edit). A design with anything in it is cleared only with discard_changes:true (undoable; fresh:true also forgets the undo history)."},
+                 {"params", json::array({json{{"name", "discard_changes"}, {"type", "boolean"}, {"default", false}},
+                                         json{{"name", "fresh"}, {"type", "boolean"}, {"default", false}}})}},
             json{{"name", "ui_option"}, {"summary", "Switch a Design UI option: imgui_tree = draw the feature tree on the canvas (ImGui) instead of the side panel; imgui_ribbon = draw the tool ribbon on the canvas instead of the wx toolbar groups; imgui_menu = the right-click offer as an ImGui popup; imgui_topbar = the row above the viewport (document actions, toolbox, Commit, Confirm/Cancel) drawn on the canvas instead of the wx row."},
                  {"params", json::array({
                      json{{"name", "name"},  {"type", "string"}, {"enum", json::array({"imgui_tree", "imgui_ribbon", "imgui_menu"})}},
@@ -737,7 +738,7 @@ json describe_tools()
         compact_tool("sketch_describe", "Entities, constraints, degrees of freedom and solve state of the open sketch.", {}),
         compact_tool("sketch_validate", "Check the open sketch for open loops / overlaps before it is used as a profile.", {}),
         compact_tool("sketch_heal", "Repair small gaps and duplicate entities in the open sketch.", {}),
-        compact_tool("sketch_set_value", "Set the dimension of the current selection (line length, radius, distance between two entities).", {{"value", "number", "mm or degrees"}}),
+        compact_tool("sketch_set_value", "Set the dimension of the current selection: a line's length, a circle's diameter, an arc's radius, an angle, or the distance between two entities.", {{"value", "number", "mm or degrees"}}),
         compact_tool("list_verbs", "The GUI's tool vocabulary: every verb with its enabled state for the current selection.", {{"applicable_only", "boolean", "hide verbs that do not apply"}}),
         compact_tool("run_verb", "Fire a GUI tool verb as the toolbar would. Opens its card, so it is not batchable.", {{"verb", "string", "verb id from list_verbs"}}),
         compact_tool("set_variable", "Create or change a named variable (expression, units-free mm).", {{"name", "string", ""}, {"expr", "string", "number or expression"}}),
@@ -759,8 +760,8 @@ json describe_tools()
         compact_tool("set_body_opacity", "Same as set_body_color; use opacity to see through a body.", {{"body", "integer", "body id"}, {"opacity", "number", "0..1"}}),
         compact_tool("explode", "Spread the bodies apart from the middle of the whole by distance mm to see inside an assembly; 0 puts them back. Display only, but a mesh committed to the plate while exploded ships exploded.", {{"distance", "number", "mm"}}),
         compact_tool("section_set", "Section view: cut the model at z = offset and keep the lower or upper half. on:false removes it.", {{"on", "boolean", "default true"}, {"offset", "number", "z in mm (default: mid height)"}, {"side", "string", "lower|upper"}}),
-        compact_tool("list_fields", "The field names set_feature_expr accepts, and (with feature) what that feature has bound now.", {{"feature", "integer", "optional feature index"}}),
-        compact_tool("set_feature_expr", "Bind a feature field to an expression and recompute. An unknown field or a failing expression is refused and the document is left as it was.", {{"feature", "integer", "feature index"}, {"field", "string", "field name"}, {"expr", "string", ""}}),
+        compact_tool("list_fields", "The field names set_feature_expr accepts; with feature, that feature's current values, a sketch's dimensions, and what is bound.", {{"feature", "integer", "optional feature index"}}),
+        compact_tool("set_feature_expr", "Set one value of an existing feature, or bind it to a formula, and recompute: the way to change a part, the other features stay. expr is a number (\"8\") or a formula; field is a name from list_fields {feature}, or dim:<n> for a sketch dimension. An unknown field or a failing expression is refused and the document is left as it was.", {{"feature", "integer", "feature index"}, {"field", "string", "field name"}, {"expr", "string", ""}}),
         compact_tool("sweep", "Sweep a profile sketch along a path sketch.", {{"profile", "integer", "Sketch feature index"}, {"path", "integer", "Sketch feature index"}, {"boolean", "string", "new|union|subtract|intersect"}}),
         compact_tool("primitive", "A box, cylinder, sphere, cone or torus in one call (a Sketch + Extrude/Revolve underneath, so it stays editable). Sizes in mm; radius or diameter.",
                      {{"shape", "string", "box|cylinder|sphere|cone|torus"}, {"at", "array", "[x,y,z] centre of the base (box, cylinder, cone) or of the shape (sphere, torus); default the origin"},
@@ -818,7 +819,7 @@ json describe_tools()
         compact_tool("ui.move", "Move the pointer over the design canvas (canvas pixels).", {{"at", "array", "[x,y] px"}, {"mods", "array", "shift|ctrl|alt"}}),
         compact_tool("ui.click", "Click on the design canvas through the real event path: move, press, release (count 2 = double click).", {{"at", "array", "[x,y] px"}, {"button", "integer", "1 left, 2 middle, 3 right"}, {"count", "integer", "1|2"}, {"mods", "array", "shift|ctrl|alt"}}),
         compact_tool("ui.drag", "Press at `from`, move to `to` in `steps`, release.", {{"from", "array", "[x,y] px"}, {"to", "array", "[x,y] px"}, {"steps", "integer", "default 8"}, {"step_ms", "integer", "pause per move, default 25"}, {"button", "integer", "1|2|3"}, {"mods", "array", "shift|ctrl|alt"}}),
-        compact_tool("ui.tree", "Rig driver for the on-canvas tree row commands: copy | paste | delete | toggle (suppress) on a row; the selection is ui.inspect tree.selected.", {{"event", "string", "copy|paste|delete|toggle"}, {"row", "integer", "feature row"}}),
+        compact_tool("ui.tree", "Rig driver for the on-canvas tree row commands: copy | paste | delete | toggle (suppress) on a row; the selection is ui.inspect tree.selected.", {{"event", "string", "copy|paste|delete|toggle"}, {"row", "integer", "feature row"}, {"discard_changes", "boolean", "needed for a delete that would erase most of the design"}}),
         compact_tool("ui.card", "Rig driver for the wx feature cards: open (dressup|extrude|revolve|surface_revolve|sweep|surface_extrude|surface_fill|thicken|boolean|mirror|cut|transform|rib|plane|axis|coordsys|mate|project|deleteface|loft|surface_loft|hole|thread|helix|surface_offset|thicken_surface|shell|draft|pattern|sheet[:mode]), set {field: number}, check [feature indices] (pattern), confirm.", {{"open", "string", "card name"}, {"set", "object", "field values: size size2 law distance thin_in thin_out shell_thickness draft_angle add_shell_face add_draft_face pattern_what pattern_type pattern_axis pattern_axis2 count spacing angle count2 spacing2 mirror_offset sheet_thickness sheet_radius sheet_k sheet_gap sheet_height sheet_angle sheet_length sheet_flip sheet_mode"}, {"check", "array", "feature indices to repeat"}, {"confirm", "boolean", "press the check mark"}}),
         compact_tool("ui.key", "Press a key as the keyboard delivers it (shortcut gate first, then the focused window).", {{"key", "string", "a character, or Escape|Enter|Tab|Backspace|Delete|Space|Left|Right|Up|Down|Home|End|PageUp|PageDown|F1-F12"}, {"mods", "array", "shift|ctrl|alt"}}),
         compact_tool("ui.text", "Type text into the focused window, one character event each.", {{"text", "string", "up to 4096 characters"}}),
@@ -3306,6 +3307,10 @@ json action_sketch3d(DesignPanel* panel, const json& params)
 json action_new_document(DesignPanel* panel, const json& params)
 {
     CadDocument& doc = panel->mcp_doc();
+    if ((!doc.features.empty() || !doc.variables.empty()) && !params.value("discard_changes", false))
+        throw std::runtime_error("new_document would throw away " + std::to_string(doc.features.size()) + " features and " +
+                                 std::to_string(doc.variables.size()) + " variables; to change the design edit it (set_feature_expr, "
+                                 "sketch_edit), or pass discard_changes:true when the user wants a different part");
     doc.checkpoint();
     // "fresh": true also forgets the undo history. Without it new_document is itself an undoable step, and the stack is capped at
     // 200, so a script that counts undo steps (check-undo) starts from a full stack and sees every step as +0.
@@ -5234,16 +5239,22 @@ json action_set_variable(DesignPanel* panel, const json& params)
 }
 
 // The fields set_feature_expr takes: the bindable names, plus what a feature has bound now and its sketch dimensions.
+json action_sketch_dimensions(DesignPanel* panel, const json& params);
+
 json action_list_fields(DesignPanel* panel, const json& params)
 {
     CadDocument& doc = panel->mcp_doc();
-    json bound = json::object();
+    json out = {{"ok", true}, {"fields", CadDocument::bindable_fields()}, {"sketch_dimension_fields", "dim:<index>, see sketch_dimensions"}, {"bound", json::object()}};
     if (params.contains("feature")) {
         const int fi = params["feature"].get<int>();
         if (fi < 0 || fi >= (int)doc.features.size()) return json{{"ok", false}, {"error", "feature index out of range"}};
-        for (const auto& kv : doc.features[fi].expr) bound[kv.first] = kv.second;
+        const CadFeature& f = doc.features[fi];
+        for (const auto& kv : f.expr) out["bound"][kv.first] = kv.second;
+        out["values"] = CadDocument::field_values(f);
+        if (f.type == CadFeatureType::Sketch)
+            out["dimensions"] = action_sketch_dimensions(panel, json{{"sketch", fi}})["dimensions"];
     }
-    return json{{"ok", true}, {"fields", CadDocument::bindable_fields()}, {"sketch_dimension_fields", "dim:<index>, see sketch_dimensions"}, {"bound", bound}};
+    return out;
 }
 
 json action_set_feature_expr(DesignPanel* panel, const json& params)
@@ -6251,7 +6262,9 @@ json ui_dispatch(const std::string& method, const json& p)
         const std::string ev = p.value("event", std::string());
         if (ev != "copy" && ev != "paste" && ev != "delete" && ev != "toggle") throw std::runtime_error("ui.tree event: copy | paste | delete | toggle");
         const int row = p.value("row", -1);
-        on_main([=]() { panelp()->mcp_tree_event(ev, row); return true; });
+        const bool discard = p.value("discard_changes", false);
+        const std::string refused = on_main([=]() { return panelp()->mcp_tree_event(ev, row, discard); });
+        if (!refused.empty()) throw std::runtime_error(refused);
         pause(150);
         return json{{"ok", true}};
     }

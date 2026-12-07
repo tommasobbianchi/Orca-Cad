@@ -56,7 +56,7 @@ def vol(b=0): return call('mass_properties', {'body': b})
 def reset():
     try: call('sketch_cancel')
     except Exception: pass
-    call('new_document')
+    call('new_document', {'discard_changes': True})
 
 # ------------------------------------------------------------------------------------------- the reference task (PCB + case + lid)
 def var(n, e): call('set_variable', {'name': n, 'expr': str(e)})

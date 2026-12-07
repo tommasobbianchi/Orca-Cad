@@ -43,7 +43,7 @@ def check(cond, msg):
 c = call("ui.inspect")["canvas"]
 for _ in range(2):
     call("ui.click", at=[c["width"] - 30, 120]); time.sleep(0.3); call("ui.key", key="Escape"); time.sleep(0.3)
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude", width=40, height=30, distance=20)
 call("screenshot", path="/tmp/ui-sel-0.png", view="iso", fit=True)
 time.sleep(1.0)

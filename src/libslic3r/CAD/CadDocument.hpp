@@ -703,6 +703,8 @@ public:
     // uses, so a caller can refuse a name before it breaks the next recompute.
     static bool is_bindable_field(const std::string& field);
     // Every name set_feature_expr / a variable binding accepts on a numeric field (sketch dimensions are "dim:<n>").
+    // The current value of each bindable field that this feature's type uses (and of any field bound on it).
+    static std::map<std::string, double> field_values(const CadFeature& f);
     static std::vector<std::string> bindable_fields();
     // Variable housekeeping. rename_variable rewrites every expression that names `from` (token-wise: `w` does not touch
     // `width`) and refuses a name that is taken, malformed or built in. The CSV is "name,expression" per line, quotes as
@@ -1136,6 +1138,8 @@ public:
     // replace_feature: overwrite features[index] with `edited` (its name and, for
     //   an Extrude, its sketch_ref are preserved from the original).
     bool remove_feature(int index);
+    // The features remove_feature(index) erases, ascending (a sketch takes the features built on it with it).
+    std::vector<int> removal_set(int index) const;
     bool move_feature(int index, int delta);
     // Show or hide a feature. Transactional like the others, and it keeps body and datum-plane
     // references pointing at the same objects, which a bare `enabled` flip does not.

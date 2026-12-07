@@ -62,7 +62,7 @@ except RuntimeError:
     pass
 
 # --- a formula and a name follow their constraint through an edit --------------------------------------------------------------------
-call("new_document")
+call("new_document", discard_changes=True)
 call("sketch_begin", plane="XY")
 call("sketch_add", rect=[0, 0, 40, 30])
 call("sketch_select", entities=[0]); call("sketch_set_value", value=40)       # bottom edge: 40
@@ -91,7 +91,7 @@ check(bound and abs(by[bound[0]["index"]]["value"] - 25.0) < 1e-6 and sorted(rou
       "H = 25 drives that dimension and leaves the 40 alone: %s" % [(d["index"], round(d["value"], 3)) for d in dims])
 
 # --- a bare axis lights up under the cursor ------------------------------------------------------------------------------------------------
-call("new_document")
+call("new_document", discard_changes=True)
 org = call("describe_scene")["modeling_origin"]
 call("sketch_begin", plane="XY")                 # looking straight down it: the sketch x, y are the world x, y from the modeling origin
 time.sleep(0.8)

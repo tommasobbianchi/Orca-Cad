@@ -76,7 +76,7 @@ def body_surface(body=0):
 
 
 # --- (a) a lone Text sketch appears as a feature, and no dialog/card is left open -------
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=40, height=40, distance=20)
 time.sleep(0.5)
 r = safe_call("add_text", text="ORCA", height=8, plane="XY")
@@ -92,7 +92,7 @@ check(card.get("tool") == 0 and "__error__" not in insp,
       "no card/dialog is open after add_text (ui.inspect card=%s)" % (card,))
 
 # --- (b) raised text: union extrude on a datum plane on top of a plate -------------------
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=40, height=40, distance=5)
 call("plane", type="offset", base=0, offset=5)   # datum:0 = the plate's top face
 time.sleep(0.5)
@@ -110,7 +110,7 @@ ap = safe_call("analyze_printability", body=0)
 check(ap.get("ok") is True, "analyze_printability still ok on the raised-text plate")
 
 # --- (c) engraved text: subtract, two_sided, on a datum offset from XZ --------------------
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=40, height=40, distance=20)   # box, top face at y=20
 call("plane", type="offset", base=1, offset=20)           # datum:0 = XZ shifted to y=20
 time.sleep(0.5)
@@ -136,7 +136,7 @@ e = safe_call("add_text", text="ORCA", plane="bogus")
 check("__error__" in e and e["__error__"], "unknown plane is refused: %s" % (e,))
 
 # --- (e) busy gate: refused while a sketch is open --------------------------------------
-call("new_document")
+call("new_document", discard_changes=True)
 call("sketch_begin", plane="XY")
 e = safe_call("add_text", text="ORCA")
 check("__error__" in e and e["__error__"], "add_text is refused with a sketch open: %s" % (e,))

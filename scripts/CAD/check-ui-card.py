@@ -50,7 +50,7 @@ try:
     call("sketch_cancel")
 except RuntimeError:
     pass
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude", width=40, height=40, distance=10)
 call("screenshot", path="/tmp/ui-card-0.png", view="iso", fit=True)
 time.sleep(0.8)

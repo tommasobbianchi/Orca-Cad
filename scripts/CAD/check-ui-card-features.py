@@ -62,7 +62,7 @@ def clear_canvas():
 
 def fresh():
     clear_canvas()
-    call("new_document")
+    call("new_document", discard_changes=True)
 
 
 def show():

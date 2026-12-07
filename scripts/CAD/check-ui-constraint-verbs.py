@@ -45,7 +45,7 @@ time.sleep(1.0)
 c = call("ui.inspect")["canvas"]
 for _ in range(3):
     call("ui.click", at=[c["width"] - 30, 120]); time.sleep(0.3); call("ui.key", key="Escape"); time.sleep(0.3)
-call("new_document")
+call("new_document", discard_changes=True)
 call("sketch_begin", plane="XY")
 call("sketch_add", entities=[{"type": "line", "p0": [0, 0], "p1": [40, 6]}, {"type": "line", "p0": [0, 20], "p1": [30, 31]}], infer=False)
 

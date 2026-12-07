@@ -72,7 +72,7 @@ def extras_of(res):
 
 
 def box_chamfer(w, h, d, edge_z, dist):
-    call("new_document")
+    call("new_document", discard_changes=True)
     call("extrude_rect", width=w, height=h, distance=d)
     time.sleep(0.5)
     cf = safe_call("chamfer", where={"kind": "line", "z": edge_z}, distance=dist, body=0)
@@ -103,7 +103,7 @@ check(len(steep_notes(res2)) == 0,
       "a chamfer on the TOP edges faces up: NO steep_chamfer note")
 
 # --- (c) plumbing: the z=0 line filter matches exactly the 4 bottom edges -----
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=40, height=40, distance=20)
 time.sleep(0.5)
 sel = safe_call("select_topology", type="edge", where={"kind": "line", "z": 0}, body=0)
@@ -112,7 +112,7 @@ check(sel.get("count") == 4,
 
 # --- (d) positives: a flared (tapered) wall is a planar overhang -------------
 # taper = flare of the side wall from vertical; face is 60 deg from vertical -> overhang.
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=20, height=20, distance=5, taper=60)
 time.sleep(0.5)
 res = call("analyze_printability", body=0)
@@ -122,7 +122,7 @@ check(bool(sn) and sn[0].get("normal") and sn[0]["normal"][2] < 0 and bool(sn[0]
 sc = (res.get("extras") or {}).get("shallow_chamfers", res.get("shallow_chamfers")) or []
 check(len(sc) >= 1 and abs(sc[0].get("from_vertical_deg", 0) - 60.0) < 1.0, "shallow_chamfers reports ~60 deg from vertical (%s)" % (sc[:1],))
 check(any(x.get("kind") == "steep_chamfer" for x in res.get("suggestions", [])), "a steep_chamfer suggestion is listed")
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=20, height=20, distance=5, taper=30)
 time.sleep(0.5)
 res = call("analyze_printability", body=0)

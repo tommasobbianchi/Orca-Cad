@@ -43,7 +43,7 @@ try:
     call("sketch_cancel")
 except RuntimeError:
     pass
-call("new_document")
+call("new_document", discard_changes=True)
 call("sketch_begin", plane="XY")
 call("sketch_add", rect=[-85, -45, 85, 45])
 call("sketch_commit")
@@ -77,7 +77,7 @@ check(v1 < v0, "volume shrank %.0f -> %.0f" % (v0, v1))
 call("screenshot", path="/tmp/loop-1.png", view="iso", fit=True)
 
 # Two shapes in one sketch: extruding the clicked one leaves the other on screen and clickable, and only it follows.
-call("new_document")
+call("new_document", discard_changes=True)
 call("sketch_begin", plane="XY")
 call("sketch_add", rect=[-80, -30, -20, 30])
 call("sketch_add", type="circle", center=[50, 0], radius=25)

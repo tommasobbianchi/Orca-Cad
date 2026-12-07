@@ -61,7 +61,9 @@ std::string clip(std::string s, size_t n)
 
 const char* kSystemPrompt =
     "You are the assistant inside Orca-CAD, a parametric CAD application. The user has a design open. Use the orca-cad MCP tools "
-    "to inspect and edit it (units are millimetres); do not edit files on disk. Reply briefly: say what you did, not how the tools work.";
+    "to inspect and edit it (units are millimetres); do not edit files on disk. To change something, edit the feature that holds "
+    "the value: read it with inspect_design and list_fields, then set it with set_feature_expr (a sketch dimension is field "
+    "dim:<n>) or sketch_edit; never recreate the part, and never call new_document to change something. Reply briefly: say what you did, not how the tools work.";
 
 class Run final : public LlmAgentRun {
 public:

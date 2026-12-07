@@ -39,7 +39,7 @@ def check(cond, msg):
         fails.append(msg)
 
 
-call("new_document")
+call("new_document", discard_changes=True)
 cmds = call("list_commands")["commands"]
 names = {c["command"]: c for c in cmds}   # tools by name, ribbon verbs as "verb:<id>"
 check("extrude" in names and names["extrude"]["kind"] == "tool", "list_commands lists the extrude tool")
@@ -67,13 +67,13 @@ try:
 except RuntimeError:
     check(True, "execute cannot run itself")
 
-call("new_document")
+call("new_document", discard_changes=True)
 call("set_variable", name="w", expr="40")
 call("extrude", width=40, height=30, distance=10)
 r = call("set_parameter", name="w", expr="50")
 check(r.get("ok") and "recomputed" in r and "restored" in r, "set_parameter reports rebuild counts: %s" % {k: r.get(k) for k in ("recomputed", "restored")})
 
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude", width=40, height=30, distance=10)
 for fmt, magic in (("step", b"ISO-10303"), ("iges", b"S0000001"), ("stl", None), ("obj", b"v ")):
     path = "/tmp/orca-export-check.%s" % fmt
@@ -91,7 +91,7 @@ except RuntimeError:
     check(True, "export outside the allowed roots is refused")
 
 # a feature added while the history is rolled back goes in at the bar, and the bar moves onto it
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude", width=20, height=20, distance=10)
 call("extrude", width=10, height=10, distance=5, boolean="union")
 n0 = len(call("describe_scene")["features"])

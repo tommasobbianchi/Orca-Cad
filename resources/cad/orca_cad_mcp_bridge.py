@@ -14,6 +14,10 @@ cached describe_tools reply and tool calls report the connection error (never cr
 import sys, os, json, socket, itertools
 
 SOCK_PATH = sys.argv[1] if len(sys.argv) > 1 else "/tmp/orca-cad-mcp.sock"
+INSTRUCTIONS = (  # the same edit rule as the Assistant's system prompt (src/slic3r/GUI/CAD/LlmAgent.cpp)
+    "Orca-CAD, a parametric CAD application (millimetres). To change an existing design, edit the feature that holds the value: "
+    "read it with inspect_design and list_fields, then set it with set_feature_expr (a sketch dimension is field dim:<n>) or "
+    "sketch_edit; never recreate the part, and never call new_document to change something.")
 SERVER_INFO = {"name": "orca-cad", "version": "0.1"}
 _app_id = itertools.count(1)
 
@@ -101,7 +105,8 @@ def handle(req):
         return {"jsonrpc": "2.0", "id": rid, "result": {
             "protocolVersion": ver,
             "capabilities": {"tools": {"listChanged": False}, "resources": {}},
-            "serverInfo": SERVER_INFO}}
+            "serverInfo": SERVER_INFO,
+            "instructions": INSTRUCTIONS}}
     if m == "ping":
         return {"jsonrpc": "2.0", "id": rid, "result": {}}
     if m == "resources/list":

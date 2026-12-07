@@ -76,7 +76,7 @@ def kind_notes(res, kind):
 ADVICE = {"use_parameters", "slit_nut_trap", "test_fit", "compliance", "text_indent"}
 
 # --- (a) 40x40x20 box: four sharp convex vertical edges -----------------------
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=40, height=40, distance=20)
 time.sleep(0.5)
 res = call("analyze_printability", body=0)
@@ -94,7 +94,7 @@ check(any(x.get("kind") == "vertical_edge_fillet" for x in sugs),
       "a vertical_edge_fillet suggestion is listed")
 
 # --- (b) same box with the four vertical edges filleted: no vertical_edge ------
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=40, height=40, distance=20)
 time.sleep(0.5)
 ff = safe_call("fillet", where={"kind": "line", "parallel": "z"}, radius=2.0, body=0)
@@ -104,7 +104,7 @@ check(kind_notes(res, "vertical_edge") == [],
       "filleting the four vertical edges removes the vertical_edge note (%s)" % (ff,))
 
 # --- (c) 20x20x6 box (height < 10): no vertical_edge --------------------------
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=20, height=20, distance=6)
 time.sleep(0.5)
 res = call("analyze_printability", body=0)
@@ -112,7 +112,7 @@ check(kind_notes(res, "vertical_edge") == [],
       "a 20x20x6 box (height<10) yields no vertical_edge note")
 
 # --- (d) base_corner: pocket cut from the bottom, analysed both ways -----------
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=100, height=100, distance=20)
 time.sleep(0.5)
 call("extrude_rect", width=60, height=40, distance=8, boolean="subtract", body=0)
@@ -130,7 +130,7 @@ check(kind_notes(resU, "base_corner") == [],
       "the same pocket part analysed unrotated yields no base_corner note (pocket ceiling faces down)")
 
 # --- (e) curve_axis: cylinder standing vs on its side -------------------------
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_circle", diameter=30, distance=40)
 time.sleep(0.5)
 res = call("analyze_printability", body=0)
@@ -144,7 +144,7 @@ check((extras_of(resS).get("curve_axes") or 0) >= 1,
       "extras.curve_axes >= 1 (got %s)" % (extras_of(resS).get("curve_axes"),))
 
 # --- (f) design advice: use_parameters / slit_nut_trap / test_fit / compliance -
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=20, height=20, distance=10)
 time.sleep(0.4)
 res = call("analyze_printability", body=0)
@@ -158,7 +158,7 @@ check(len(kind_notes(res, "use_parameters")) >= 1,
 check(len(kind_notes(res, "slit_nut_trap")) >= 1,
       "a document with a hole fires slit_nut_trap")
 
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=20, height=20, distance=10)
 call("extrude_rect", width=20, height=20, distance=10)
 time.sleep(0.4)
@@ -179,7 +179,7 @@ check(isinstance(ta, list) and "compliance" in ta,
       "extras.tips_advice lists the fired advice kinds (%s)" % (ta,))
 
 # text_indent (tip 24): a Text feature (add_text verb) fires the global advice note.
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=40, height=40, distance=20)
 call("add_text", text="Hi", height=6, plane="XY")
 time.sleep(0.4)

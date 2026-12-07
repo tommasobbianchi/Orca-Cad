@@ -88,7 +88,7 @@ def edge_at(body, mid, tol=1e-3):
 
 
 clear_canvas()
-call("new_document")
+call("new_document", discard_changes=True)
 mo = call("describe_scene").get("modeling_origin", [0, 0, 0])
 
 # base flange: 100 x 60 plate, the rule thickness 2.5
@@ -141,7 +141,7 @@ check(r["ok"], "refold card confirmed")
 check(near(vol(), 100 * section, 1e-3), "refolded volume %.1f = %.1f" % (vol(), 100 * section))
 
 # the rule card sets the thickness for a sheet built after it
-call("new_document")
+call("new_document", discard_changes=True)
 call("sketch_begin", plane="XY")
 call("sketch_add", entities=[{"type": "line", "p0": [-50, -30], "p1": [50, -30]}, {"type": "line", "p0": [50, -30], "p1": [50, 30]},
                              {"type": "line", "p0": [50, 30], "p1": [-50, 30]}, {"type": "line", "p0": [-50, 30], "p1": [-50, -30]}], infer=False)

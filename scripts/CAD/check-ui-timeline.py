@@ -63,7 +63,7 @@ for _ in range(3):               # a card left open by an earlier run would refu
     time.sleep(0.3)
     call("ui.key", key="Escape")
     time.sleep(0.5)
-call("new_document")
+call("new_document", discard_changes=True)
 call("ui_option", name="imgui_tree", value=True)
 for nm in "ABC":
     i = call("plane", base=0, offset=10)["plane_index"]
@@ -89,7 +89,7 @@ r = call("move_feature", feature=2, to=0)
 check(r["ok"] and names()[0] == "A", "and back to the front: %s" % names())
 
 # a sketch cannot go below the feature that uses it
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude", width=20, height=20, distance=5)
 call("screenshot", path="/tmp/ui-tl-1.png", view="iso", fit=True)
 time.sleep(1.0)
@@ -102,7 +102,7 @@ time.sleep(1.0)
 check(names() == before, "the sketch cannot move below its extrude: %s" % names())
 
 # Edit Sketch rolls the history back to just after the sketch; leaving the edit puts the full history back
-call("new_document")
+call("new_document", discard_changes=True)
 call("sketch_begin", plane="XY")
 call("sketch_add", rect=[0, 0, 20, 20])
 si = call("sketch_commit")["sketch_index"]

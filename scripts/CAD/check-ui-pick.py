@@ -49,7 +49,7 @@ try:
     call("sketch_cancel")
 except RuntimeError:
     pass
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude", width=40, height=40, distance=10)
 call("screenshot", path="/tmp/ui-pick-0.png", view="iso", fit=True)   # brings the Design tab forward
 time.sleep(0.8)
@@ -126,7 +126,7 @@ call("ui.drag", **{"from": [60, 60], "to": [c["width"] - 8, c["height"] - 8], "m
 check(kind() == 1, "a window around the whole body takes it")
 
 # Double-click on a body edge selects its tangent loop (edges that continue it within 2 degrees)
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude", width=40, height=40, distance=10)
 topo = call("query_topology", body=0)
 vert = [e for e in topo["edges"] if abs(e["p0"][0] - e["p1"][0]) < 1e-6 and abs(e["p0"][1] - e["p1"][1]) < 1e-6 and abs(e["p0"][2] - e["p1"][2]) > 5][0]

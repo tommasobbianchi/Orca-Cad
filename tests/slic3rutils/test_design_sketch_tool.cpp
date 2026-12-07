@@ -500,3 +500,31 @@ TEST_CASE("The ribbon table reaches every offer verb exactly once", "[Ribbon]")
     for (int t : {0, 1, 3})
         for (const RibbonGroup& g : tabs[t].groups) for (const OfferVerb* v : g.verbs) CHECK_FALSE(v->sketch_mode);
 }
+
+TEST_CASE("A typed value replaces a circle's size stored on its centre, it does not add one", "[DesignSketchTool]")
+{
+    // The Constrain buttons store a Radius / Diameter on the Center point, the value field on P0.
+    for (SketchConstraintType type : { SketchConstraintType::Diameter, SketchConstraintType::Radius }) {
+        const bool   diameter = type == SketchConstraintType::Diameter;
+        SketchEntity circle;
+        circle.type   = SketchEntity::Type::Circle;
+        circle.center = { 0., 0. };
+        circle.radius = 3.;
+        SketchEntityConstraintDef size;
+        size.type  = type;
+        size.ea    = 0;
+        size.ra    = SketchPointRole::Center;
+        size.value = diameter ? 6. : 3.;
+
+        DesignSketchTool tool;
+        tool.begin_edit({ circle }, { size }, SketchPlane::XY());
+        REQUIRE(tool.select_indices({ 0 }));
+        tool.apply_dimension(8.); // a circle's typed value is its diameter
+
+        INFO("stored as " << (diameter ? "diameter" : "radius"));
+        REQUIRE(tool.constraints().size() == 1);
+        CHECK(tool.constraints()[0].type == type);
+        CHECK_THAT(tool.constraints()[0].value, WithinAbs(diameter ? 8. : 4., 1e-9));
+        CHECK(tool.solve_ok());
+    }
+}

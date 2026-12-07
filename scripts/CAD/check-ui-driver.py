@@ -40,7 +40,7 @@ def check(cond, msg):
         fails.append(msg)
 
 
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude", width=40, height=40, distance=20)
 call("screenshot", path="/tmp/ui-driver-0.png", view="iso", fit=True)   # brings the Design tab forward and frames the part
 time.sleep(0.5)

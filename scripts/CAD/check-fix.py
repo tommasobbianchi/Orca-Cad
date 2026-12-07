@@ -73,7 +73,7 @@ def sleep():
 
 
 def new_doc():
-    call("new_document")
+    call("new_document", discard_changes=True)
     sleep()
 
 
@@ -208,7 +208,7 @@ check(isinstance(insp.get("print_notes"), list) and len(insp["print_notes"]) > 0
 
 # --- (8) the skipped kinds: report why ------------------------------------------
 # horizontal_hole: the fix turns the hole's teardrop flag on
-safe_call("new_document"); safe_call("extrude_rect", width=60, height=40, distance=20)
+safe_call("new_document", discard_changes=True); safe_call("extrude_rect", width=60, height=40, distance=20)
 safe_call("hole", diameter=12, through=True, plane="XZ", x=0, y=10)
 r = safe_call("analyze_printability", body=0)
 hn = [n for n in r.get("notes", []) if n.get("kind") == "horizontal_hole"]
@@ -220,7 +220,7 @@ check(not [n for n in r.get("notes", []) if n.get("kind") == "horizontal_hole"],
 print("note: curve_axis has no 'drop back to bed' step: no place_on_bed/translate-to-bed verb exists, so the rotation is left as-is (reported unrotated by the harness)")
 
 # a big bore: the mesh-derived diameter (49.9) must still match the 50 mm Hole feature
-safe_call("new_document"); safe_call("extrude_rect", width=204, height=202, distance=80)
+safe_call("new_document", discard_changes=True); safe_call("extrude_rect", width=204, height=202, distance=80)
 safe_call("hole", diameter=50, through=True, plane="XZ", x=0, y=30)
 hn = [n for n in safe_call("analyze_printability", body=0).get("notes", []) if n.get("kind") == "horizontal_hole"]
 check(len(hn) == 1 and has_fix(hn[0]), "ck8b: a 50 mm bore note carries a fix")
@@ -378,7 +378,7 @@ def zmax(body=0):
 
 
 # a second body hovering 30 mm up with nothing under it must be reported as floating (global note naming the body)
-safe_call("new_document")
+safe_call("new_document", discard_changes=True)
 safe_call("extrude_rect", width=10, height=10, distance=10)
 safe_call("plane", type="offset", base=0, offset=30)
 safe_call("extrude_rect", width=10, height=10, distance=10, plane="datum:0", boolean="union", body=0)
@@ -388,17 +388,17 @@ check(len(fl) == 1 and fl[0].get("severity") == "warning" and fl[0].get("body") 
 check(isinstance(res, dict) and (res.get("extras") or {}).get("floating_bodies") == 1, "ck10: extras.floating_bodies == 1")
 check(all("fix" not in n for n in fl), "ck10: floating_part has no fix (by design)")
 # a body resting on another is not floating
-safe_call("new_document")
+safe_call("new_document", discard_changes=True)
 safe_call("extrude_rect", width=20, height=20, distance=10)
 safe_call("plane", type="offset", base=0, offset=10)
 safe_call("extrude_rect", width=10, height=10, distance=10, plane="datum:0", boolean="new")
 check(not kind_notes(safe_call("analyze_printability", body=0), "floating_part"), "ck10: a body sitting on another is not floating")
 
-safe_call("new_document")
+safe_call("new_document", discard_changes=True)
 safe_call("extrude_rect", width=40, height=40, distance=20)
 check(not kind_notes(safe_call("analyze_printability", body=0), "bed_adhesion"), "ck10: a 40x40 base has no bed_adhesion note")
 check(not kind_notes(safe_call("analyze_printability", body=0), "floating_part"), "ck10: a plain box has no floating_part")
-safe_call("new_document")
+safe_call("new_document", discard_changes=True)
 safe_call("extrude_rect", width=8, height=8, distance=20)
 res = safe_call("analyze_printability", body=0)
 check(len(kind_notes(res, "bed_adhesion")) == 1, "ck10: an 8x8 base (64 mm2) gets bed_adhesion")
@@ -413,12 +413,12 @@ try:
 except Exception as e:  # noqa: BLE001
     check(False, "ck10: pad bbox readable (%s)" % e)
 check(not kind_notes(safe_call("analyze_printability", body=0), "bed_adhesion"), "ck10: no bed_adhesion note after the pad")
-safe_call("new_document")
+safe_call("new_document", discard_changes=True)
 safe_call("extrude_rect", width=40, height=2, distance=20)
 check(len(kind_notes(safe_call("analyze_printability", body=0), "bed_adhesion")) == 1, "ck10: a 2 mm wide base gets bed_adhesion")
 
 # orientation: a flared plate prints better upside down; the fix turns the part, then no orientation note
-safe_call("new_document")
+safe_call("new_document", discard_changes=True)
 safe_call("extrude_rect", width=20, height=20, distance=5, taper=60)
 res = safe_call("analyze_printability", body=0)
 on = kind_notes(res, "orientation")
@@ -431,7 +431,7 @@ else:
     print("note: orientation scenario produced no orientation note; fix untested")
 
 # text_indent: raised text -> cut; the top face goes back to z=20
-safe_call("new_document")
+safe_call("new_document", discard_changes=True)
 safe_call("extrude_rect", width=40, height=40, distance=20)
 safe_call("plane", type="offset", base=0, offset=20)
 r = safe_call("add_text", text="ORCA", height=6, plane="datum:0", extrude_distance=1, boolean="union")

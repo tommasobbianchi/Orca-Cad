@@ -111,7 +111,7 @@ def write_cube_stl(path, omit=None, reverse=None):
 TMP = tempfile.mkdtemp(prefix="meshfix-")
 
 # --- (a) a clean box: no mesh_integrity note, no result key -------------------
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=40, height=40, distance=20)
 time.sleep(0.5)
 res = safe_call("analyze_printability", body=0)
@@ -120,7 +120,7 @@ check(len(mi_notes(res)) == 0, "a clean box yields NO mesh_integrity note")
 check("mesh_integrity" not in extras_of(res), "a clean box result has no mesh_integrity key")
 
 # --- (b) a box with a drilled bore: still watertight --------------------------
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=40, height=40, distance=20)
 time.sleep(0.3)
 hole = safe_call("hole", diameter=8, through=True, plane="XY", x=0, y=0)
@@ -132,7 +132,7 @@ check(len(mi_notes(res)) == 0, "a drilled bore is watertight: NO mesh_integrity 
 check("mesh_integrity" not in extras_of(res), "the bore-box result has no mesh_integrity key")
 
 # --- (c) a cube missing one triangle: an open gap ------------------------------
-call("new_document")
+call("new_document", discard_changes=True)
 gap_path = os.path.join(TMP, "open-cube.stl")
 write_cube_stl(gap_path, omit=4)   # omit the first top triangle
 r = safe_call("import_mesh", path=gap_path)
@@ -152,7 +152,7 @@ check(any(s.get("kind") == "mesh_repair" for s in res.get("suggestions", [])),
       "a mesh_repair suggestion is listed")
 
 # --- (d) a cube with one triangle's winding reversed ---------------------------
-call("new_document")
+call("new_document", discard_changes=True)
 rev_path = os.path.join(TMP, "reversed-cube.stl")
 write_cube_stl(rev_path, reverse=4)   # flip the first top triangle
 r = safe_call("import_mesh", path=rev_path)

@@ -162,7 +162,8 @@ public:
     void mcp_drop_selection() { drop_selection(); }   // a replaced document must not keep the old pick (a stale body index poisons the next feature)
     bool mcp_card_confirm_enabled() const { return confirm_enabled(); }
     std::vector<int> mcp_tree_selection() const { return tree_selected_rows(); }
-    void mcp_tree_event(const std::string& kind, int row);   // rig driver: copy | paste | delete | toggle on a tree row
+    // Returns why a delete was refused, or an empty string.
+    std::string mcp_tree_event(const std::string& kind, int row, bool discard_changes = false);   // rig driver: copy | paste | delete | toggle on a tree row
     bool mcp_card_confirm() { if (!confirm_enabled()) return false; tool_confirm(); return true; }
     bool mcp_card_check_feature(int feature_index, bool on);
     // The open card as the rig sees it: Tool as int (0 = none), whether the check mark would act, the status line.

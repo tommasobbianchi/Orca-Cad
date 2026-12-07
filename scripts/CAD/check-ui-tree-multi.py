@@ -66,7 +66,7 @@ def click_row(i, mods=None, n=None):
 call("ui.option", name="imgui_tree", value=True) if False else call("ui_option", name="imgui_tree", value=True)
 call("screenshot", path="/tmp/ui-multi.png", view="iso", fit=True)
 time.sleep(1.0)
-call("new_document")
+call("new_document", discard_changes=True)
 for w in (20, 16, 12):
     call("extrude", width=w, height=w, distance=5, boolean="union")
 n = len(feats())

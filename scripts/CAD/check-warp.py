@@ -73,7 +73,7 @@ def extras_of(res):
 
 
 def box(w, h, d, rotate=None):
-    call("new_document")
+    call("new_document", discard_changes=True)
     call("extrude_rect", width=w, height=h, distance=d)
     time.sleep(0.5)
     kw = {} if rotate is None else {"rotate": rotate}
@@ -127,7 +127,7 @@ check(len(warp_notes(resF)) == 0,
       "the box standing on its 80x5 edge (rotate=[90,0,0]) yields NO warp_risk note (bed too small)")
 
 # --- (g) negative: rounded bed corners --------------------------------------
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_circle", diameter=80, distance=5)
 time.sleep(0.5)
 resG = safe_call("analyze_printability", body=0)

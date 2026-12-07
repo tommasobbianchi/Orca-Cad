@@ -51,7 +51,7 @@ def kind_notes(res, kind):
 
 
 def fresh():
-    call("new_document")
+    call("new_document", discard_changes=True)
     time.sleep(0.4)
 
 

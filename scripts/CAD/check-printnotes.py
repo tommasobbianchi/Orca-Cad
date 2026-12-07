@@ -66,7 +66,7 @@ def thin_walls(res):
 
 def box_with_bore(dia):
     """60x40x20 box centred on the bed, a through horizontal bore (axis along Y) centred at z=10."""
-    call("new_document")
+    call("new_document", discard_changes=True)
     call("extrude_rect", width=60, height=40, distance=20)
     call("hole", diameter=dia, through=True, plane="XZ", x=0, y=10)
     time.sleep(0.5)
@@ -135,7 +135,7 @@ check(not any(("thinnest" in w or "walls thinner" in w) for w in w8),
       "the Ø8 bore emits no thin-wall warning text")
 
 # --- Negative: no notes -> side list empty/hidden ------------------------------------------
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=20, height=20, distance=6)
 time.sleep(0.4)
 call("ui.click", at=[top["x"], top["y"]])
@@ -151,7 +151,7 @@ check(isinstance(pn, list) and len(pn) == 0,
       "a part with no notes leaves the side-list data empty (section hidden)")
 
 # --- Postcondition 5 (uiv8): global (pin-less) notes ---------------------------------------
-call("new_document")
+call("new_document", discard_changes=True)
 call("extrude_rect", width=20, height=20, distance=10)          # body 0
 call("extrude_rect", width=20, height=20, distance=10)          # body 1, same footprint
 call("transform", body=1, dx=20.1)                              # 0.1 mm gap -> a tight pair

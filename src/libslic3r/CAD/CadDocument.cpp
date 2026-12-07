@@ -660,6 +660,57 @@ bool CadDocument::produces_body(CadFeatureType t)
     }
 }
 
+std::map<std::string, double> CadDocument::field_values(const CadFeature& f)
+{
+    using T = CadFeatureType;
+    std::vector<std::string> prefixes;
+    switch (f.type) {
+    case T::Extrude:
+        prefixes = { "distance", "taper_deg", "thin_" };
+        if (f.sketch_ref < 0) prefixes.insert(prefixes.end(), { "width", "height", "radius" });
+        break;
+    case T::SurfaceExtrude: prefixes = { "distance" }; break;
+    case T::Revolve:
+    case T::SurfaceRevolve: prefixes = { "revolve_angle" }; break;
+    case T::Fillet:
+    case T::Chamfer:        prefixes = { "dressup_size" }; break;
+    case T::Hole:           prefixes = { "hole_" }; break;
+    case T::Thread:         prefixes = { "thread_" }; break;
+    case T::Shell:          prefixes = { "shell_thickness" }; break;
+    case T::Pattern:        prefixes = { "pattern_" }; break;
+    case T::Plane:          prefixes = { "plane_" }; break;
+    case T::Draft:          prefixes = { "draft_angle" }; break;
+    case T::Import:         prefixes = { "import_scale_" }; break;
+    case T::Boolean:        prefixes = { "bool_" }; break;
+    case T::Cut:            prefixes = { "cut_offset" }; break;
+    case T::Helix:          prefixes = { "helix_" }; break;
+    case T::Transform:      prefixes = { "xf_" }; break;
+    case T::Thicken:
+    case T::ThickenSurface:
+    case T::SurfaceOffset:  prefixes = { "thicken_thickness" }; break;
+    case T::Rib:            prefixes = { "rib_" }; break;
+    case T::Mate:           prefixes = { "mate_" }; break;
+    case T::SmRule:
+    case T::SmBase:
+    case T::SmEdgeFlange:
+    case T::SmContourFlange:
+    case T::SmHem:          prefixes = { "sm_" }; break;
+    default: break;
+    }
+    auto used = [&](const std::string& name) {
+        if (f.expr.count(name)) return true;
+        for (const std::string& p : prefixes)
+            if (name.rfind(p, 0) == 0) return true;
+        return false;
+    };
+    std::map<std::string, double> out;
+    for (const auto& kv : bindable_double_fields())
+        if (used(kv.first)) out[kv.first] = f.*kv.second;
+    for (const auto& kv : bindable_int_fields())
+        if (used(kv.first)) out[kv.first] = f.*kv.second;
+    return out;
+}
+
 std::vector<std::string> CadDocument::bindable_fields()
 {
     std::vector<std::string> v;
@@ -3118,22 +3169,10 @@ int CadDocument::append_feature(const CadFeature& f0)
     return last_added;
 }
 
-bool CadDocument::remove_feature(int index)
+std::vector<int> CadDocument::removal_set(int index) const
 {
     if (index < 0 || index >= int(features.size()))
-        return false;
-
-    // A sketch that a Use / Project feature reads cannot be deleted from under it: refused with the
-    // reason, rather than letting the dependent derive nothing (or keep stale geometry) in silence.
-    for (int j = 0; j < int(features.size()); ++j)
-        if (features[j].project_from_sketch && features[j].project_source_sketch == index) {
-            error = _u8L("This sketch is the source of ") + features[j].name
-                  + _u8L(" (Use). Delete that first.");
-            return false;
-        }
-
-    std::vector<CadFeature> snapshot = features;
-
+        return {};
     // Deleting a Sketch cascades to every feature that consumes it AS ITS PROFILE — the
     // reason is the original one ("a dangling Extrude would have no wire"), and it applies
     // unchanged to Revolve, Sweep, Rib and the Surface* family, which all read the profile
@@ -3153,6 +3192,26 @@ bool CadDocument::remove_feature(int index)
     }
     std::sort(remove.begin(), remove.end());
     remove.erase(std::unique(remove.begin(), remove.end()), remove.end());
+    return remove;
+}
+
+bool CadDocument::remove_feature(int index)
+{
+    if (index < 0 || index >= int(features.size()))
+        return false;
+
+    // A sketch that a Use / Project feature reads cannot be deleted from under it: refused with the
+    // reason, rather than letting the dependent derive nothing (or keep stale geometry) in silence.
+    for (int j = 0; j < int(features.size()); ++j)
+        if (features[j].project_from_sketch && features[j].project_source_sketch == index) {
+            error = _u8L("This sketch is the source of ") + features[j].name
+                  + _u8L(" (Use). Delete that first.");
+            return false;
+        }
+
+    std::vector<CadFeature> snapshot = features;
+
+    const std::vector<int> remove = removal_set(index);
 
     stage_history_change(features,
         [&remove](int i) {
