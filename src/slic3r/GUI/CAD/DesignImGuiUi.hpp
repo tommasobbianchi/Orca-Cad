@@ -182,6 +182,7 @@ public:
     void open(std::string header, std::vector<OfferNode> nodes, float x, float y);
     void render(ImGuiWrapper& imgui, float scale);
     bool is_open() const { return m_open; }
+    void close() { m_open = m_opened_now = false; }
 
 private:
     bool                   m_open{false};

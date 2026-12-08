@@ -4496,6 +4496,14 @@ DesignPanel::DesignPanel(wxWindow* parent)
         // An open overlay popup (ribbon dropdown, tree row menu) takes the first Esc: it closes and
         // nothing underneath is touched, so a half-opened dropdown never leaves a tool armed.
         if (key == WXK_ESCAPE && imgui_popup_open()) { imgui_close_popups(); if (m_viewport) m_viewport->request_repaint(); return; }
+        // A shortcut pressed instead of picking a row takes the offer down with it: left open, it would
+        // eat the first click of the tool the key just armed. A modifier on its own is not a shortcut.
+        if (!in_text && key != WXK_SHIFT && key != WXK_CONTROL && key != WXK_ALT
+            && m_viewport && m_viewport->offer_popup().is_open()) {
+            m_viewport->offer_popup().close();
+            imgui_close_popups();
+            m_viewport->request_repaint();
+        }
         // ONE Esc, ONE route, whatever holds focus. Which widget has focus is an accident of where
         // the user last clicked (a toolbar button, the Construction checkbox), and Esc must not
         // depend on it. It used to be answered in four places — the inline field above, a sketch
