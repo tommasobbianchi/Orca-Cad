@@ -12575,7 +12575,13 @@ bool DesignSketchTool::on_mouse_impl(wxMouseEvent& evt, GLCanvas3D& canvas)
             }
             if (evt.LeftDown()) {
                 int which = -1;
-                if (hit_test_extrude_arrow(canvas, evt, which)) {
+                // The number beside the arrow is part of it: a click there types the depth. (It is drawn without inputs, past
+                // the tip, so the segment test alone never saw it. With two arrows the box kept is the second one's.)
+                const float* l = m_label_rect;
+                const bool on_value = l[2] > 0 && evt.GetX() >= l[0] && evt.GetX() <= l[0] + l[2]
+                                      && evt.GetY() >= l[1] && evt.GetY() <= l[1] + l[3];
+                if (on_value) which = m_ex_two_sided ? 1 : 0;
+                if (on_value || hit_test_extrude_arrow(canvas, evt, which)) {
                     m_ex_drag = which; m_ex_press_x = evt.GetX(); m_ex_press_y = evt.GetY();
                     return true;
                 }

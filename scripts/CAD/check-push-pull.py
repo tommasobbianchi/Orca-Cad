@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Face push/pull goes where the user sends it:  check-push-pull.py <mcp socket>
 
-Dragging the arrow into the body cuts, a negative distance cuts, choosing Cut turns a positive number inwards, and a Cut
+Dragging the arrow into the body cuts, so does a negative typed on the number beside it or set on the card, choosing Cut turns a positive number inwards, and a Cut
 that reaches material on the outward side is left alone."""
 import os
 import sys
@@ -48,7 +48,10 @@ def run(app, name, setup, act, expected, tolerance=1.0):
     setup(app)
     before = volume(app)
     act(app)
-    app.confirm()
+    try:
+        app.confirm()
+    except RuntimeError:
+        pass   # an Enter meant for a value field already committed the card: the volume says what happened
     got = volume(app)
     ok = abs(got - expected(before)) < tolerance
     print("%s push/pull %s: volume %.0f -> %.0f, expected %.0f" % ("PASS" if ok else "FAIL", name, before, got, expected(before)))
@@ -59,6 +62,19 @@ def drag_in(app):
     app.call("ui.card", set={"distance": 10})
     time.sleep(0.8)
     app.call("ui.drag", **{"from": pixel(app, 40, 0, 15), "to": pixel(app, 22, 0, 15), "steps": 8, "step_ms": 40})
+    time.sleep(0.8)
+
+
+def type_on_number(app):
+    app.call("ui.card", set={"distance": 10})
+    time.sleep(0.8)
+    base, tip = pixel(app, 30, 0, 15), pixel(app, 40, 0, 15)
+    length = ((tip[0] - base[0]) ** 2 + (tip[1] - base[1]) ** 2) ** 0.5
+    # the number sits 21 px past the arrow tip, where the arrow itself cannot be hit
+    app.call("ui.click", at=[tip[i] + (tip[i] - base[i]) / length * 21 for i in (0, 1)])
+    time.sleep(0.8)
+    app.call("ui.text", text="-6")
+    app.call("ui.key", key="Enter")
     time.sleep(0.8)
 
 
@@ -82,6 +98,7 @@ def main():
     results = [
         # the drag ends 8 mm inside the face
         run(app, "arrow dragged inwards", box, drag_in, lambda v: v - 8 * slab, 0.5 * slab),   # a mouse drag: +/- 0.5 mm
+        run(app, "negative typed on the number by the arrow", box, type_on_number, lambda v: v - 6 * slab),
         run(app, "negative distance", box, negative, lambda v: v - 5 * slab),
         run(app, "Cut chosen on a positive distance", box, choose_cut, lambda v: v - 5 * slab),
         run(app, "outward Cut that reaches material", channel, cut_across, lambda v: v - 5 * 40 * 15),
