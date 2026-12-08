@@ -35,7 +35,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 OFFER = os.path.join(HERE, "..", "..", "..", "src", "slic3r", "GUI", "CAD", "DesignOffer.hpp")
 
-BACKLOG_MAX = 22   # tools without a case when this was last lowered: lower it with every case written, never raise it
+BACKLOG_MAX = 18   # tools without a case when this was last lowered: lower it with every case written, never raise it
 
 
 class App:

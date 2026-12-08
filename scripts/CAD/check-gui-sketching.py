@@ -237,7 +237,7 @@ DESIGN_TAB = (128, 29 + CHROME_DY)
 # The ribbon's document group lost its Bed checkbox and label when the bed toggle moved to the
 # Feature tree, and every group to its right moved left by their width: wxLEFT 6 + the 18 px
 # CheckBox + wxLEFT 4 + the "Bed" label (~24 px) + wxRIGHT 4, about 56 px. The x of
-# CONSTRUCTION_CHECKBOX, CON_BTN and CON_BTN_SKETCH below is the one measured before that, plus
+# CON_BTN and CON_BTN_SKETCH below is the one measured before that, plus
 # this. DERIVED, NOT MEASURED: re-measure on the rig and fold it in. CONFIRM_BTN sits after the
 # ribbon's stretch spacer and did not move.
 RIBBON_DX = -56
@@ -291,6 +291,7 @@ def enter_sketch(tool_key, plane_px=(915, 560)):
     the tool. All of it is real input — nothing here goes through the socket.
     """
     leave_sketch()
+    move(*plane_px)               # pointer over the viewport, as a user's is: a click on the tab strip keeps the keyboard
     key("shift+s", 0.8)
     click(*plane_px, pause=0.8)   # picks the plane: the session opens and the offer pops...
     key("Escape", 0.8)            # ...and Escape closes it (a click beside it does not, with no window manager)
@@ -500,10 +501,10 @@ def rung_arc():
 
 
 def rung_slot():
-    print("\nA5  slot — typed centre distance 60, radius 10, angle 0")
+    print("\nA5  slot — typed centre distance 60, width 20, angle 0")
     enter_sketch("s")
     clickmm(-30, 0); clickmm(30, 0); clickmm(30, 12)
-    values(60, 10, 0)
+    values(60, 20, 0)
     d = describe()
     arcs = [x for x in d["entities"] if x["type"] == "arc"]
     lns  = [x for x in d["entities"] if x["type"] == "line"]
@@ -712,14 +713,13 @@ def rung_offset():
     values(25)
     key("o", 0.6)
     clickmm(25, 0)                                  # pick the rim
-    # Circle offset anchors at centre + (r, 0) and grows along +x; the starting value is 0.1 * 2r.
-    clickmm(*op_label_mm((25.0, 0.0), (1.0, 0.0), 0.1 * 50.0, (25.0, 0.0)))
+    # Circle offset anchors at centre + (r, 0) and its arrow points inward; the starting value is 0.05 * 2r.
+    clickmm(*op_label_mm((25.0, 0.0), (-1.0, 0.0), 0.05 * 50.0, (25.0, 0.0)))
     values(5)
     d = describe()
     cs = sorted(x["radius"] for x in d["entities"] if x["type"] == "circle")
-    # The gizmo's arrow starts on the +x side, so the typed 5 lands OUTWARD; what the goal cares
-    # about is that the separation is exactly the number typed, on whichever side it was given.
-    check("ARC", len(cs) == 2 and near(cs[0], 25.0) and near(cs[1] - cs[0], 5.0),
+    # What matters is that the separation is exactly the number typed, on whichever side.
+    check("ARC", len(cs) == 2 and (near(cs[0], 25.0) or near(cs[1], 25.0)) and near(cs[1] - cs[0], 5.0),
           f"radii {cs} — separated by exactly {cs[1]-cs[0] if len(cs)==2 else None}")
     lp = d["closed_loops"]
     check("CLOSED", len(lp) == 2 and all(l["closed"] for l in lp), f"{len(lp)} closed loops")
@@ -757,9 +757,6 @@ def corner_pair(ents):
     die("no adjacent pair in what should be a rectangle")
 
 
-CONSTRUCTION_CHECKBOX = (419 + RIBBON_DX, 75 + CHROME_DY)
-
-
 def draw_line(x0, y0, x1, y1, length, angle):
     clickmm(x0, y0); clickmm(x1, y1)
     values(length, angle)
@@ -768,10 +765,13 @@ def draw_line(x0, y0, x1, y1, length, angle):
 def rung_mirror():
     print("\nC4  mirror — a half profile reflected about a construction axis")
     enter_sketch("l")
-    click(*CONSTRUCTION_CHECKBOX)                    # the axis is reference, not material
+    key("q", 0.6)                                    # Q: the axis is reference, not material
     key("l", 0.6)
     draw_line(0, -40, 0, 40, 80, 90)                 # the axis, on x = 0
-    click(*CONSTRUCTION_CHECKBOX)                    # back to real geometry
+    # Drawing leaves the axis selected, and Q on a selection converts it: drop the selection first.
+    key("Escape", 0.6)
+    clickmm(-90, 60)
+    key("q", 0.6)                                    # back to real geometry
     key("l", 0.6)
     draw_line(0, -40, 50, -40, 50, 0)
     key("l", 0.6)
@@ -787,7 +787,7 @@ def rung_mirror():
     clickmm(*mid(axis[0]))
     for e in half:
         clickmm(*mid(e))
-    clickmm(-90, 60)                                 # empty space confirms
+    key("Return", 0.8)                               # Enter applies; empty space never commits
     d = describe()
     real = [e for e in d["entities"] if e["type"] == "line" and not e.get("construction")]
     check("LENGTH", len(real) == 6, f"{len(real)} lines after the reflection")
@@ -1948,10 +1948,12 @@ def rung_mirror_arcs():
     """
     print("\nC4b mirror — a slot, so the reflection has arcs in it")
     enter_sketch("l")
-    click(*CONSTRUCTION_CHECKBOX)
+    key("q", 0.6)
     key("l", 0.6)
     draw_line(0, -40, 0, 40, 80, 90)                 # the axis, on x = 0
-    click(*CONSTRUCTION_CHECKBOX)
+    key("Escape", 0.6)                               # drop the selection, or Q converts the axis
+    clickmm(-90, 60)
+    key("q", 0.6)
     key("s", 0.6)                                    # slot: two centreline ends, then the width
     clickmm(-70, -10); clickmm(-30, -10); clickmm(-30, 0)
     values(40, 10, 0)                                # typed, so the slot is exact before mirroring
@@ -1970,7 +1972,7 @@ def rung_mirror_arcs():
             a = (e["start_angle"] + e["end_angle"]) / 2.0
             clickmm(e["center"][0] + e["radius"] * math.cos(a),
                     e["center"][1] + e["radius"] * math.sin(a))
-    clickmm(60, 60)                                  # empty space confirms
+    key("Return", 0.8)                               # Enter applies
     d1 = describe()["entities"]
     check("VERTEX", len(d1) == len(d0) + len(slot),
           f"{len(d1) - len(d0)} copies for {len(slot)} picked entities")

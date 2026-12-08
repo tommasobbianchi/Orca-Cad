@@ -1,18 +1,14 @@
 # Tools without a proof case yet. This list may only shrink: a NEW tool is never added here, it gets a case.
 sketch
 sketch3d
-split
-pat_curve
 align
 measure
 mass_props
-print_check
 quotes
 interference
 edit_feature
 rename
 colour
-zoom_to
 delete
 delete_body
 sk_text
