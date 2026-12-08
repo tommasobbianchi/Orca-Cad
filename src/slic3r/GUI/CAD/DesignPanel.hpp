@@ -228,6 +228,7 @@ private:
     void on_add_sketch();
     std::string feature_name(const wxString& kind) const;
     void sync_push_pull();     // face push/pull: sign of the distance and Result agree
+    void sync_extrude_source();   // card label and defaults follow the profile (face or sketch)
     int  m_pp_mode{-1};        // Result as last seen by it; -1 = the card was just filled
     void on_add_extrude();
     void on_add_dressup();
@@ -1136,6 +1137,7 @@ private:
     // no sketch source, this carries that global face id so the kernel extrudes the face.
     // -1 = ordinary sketch/loop extrude. Set when opening the Extrude card, consumed on add.
     int               m_extrude_face_src{-1};
+    int               m_extrude_face_body{-1};   // the body m_extrude_face_src counts on
 
     ChoiceField*         m_dressup_type{nullptr};
     ChoiceField*         m_face_group{nullptr};

@@ -2,7 +2,8 @@
 """Face push/pull goes where the user sends it:  check-push-pull.py <mcp socket>
 
 Dragging the arrow into the body cuts, so does a negative typed on the number beside it or set on the card, choosing Cut turns a positive number inwards, and a Cut
-that reaches material on the outward side is left alone."""
+that reaches material on the outward side is left alone. The picked face is what is extruded, whether it was picked before the card was opened or after, on any body;
+a sketch clicked afterwards takes the card back; and picking a face does not take the keyboard away."""
 import os
 import sys
 import time
@@ -42,6 +43,56 @@ def channel(app):
     app.view("iso")
     app.click_world(-20, 0, 17)
     app.verb("extrude")
+
+
+def card_then_face(app):
+    """The same box, but Extrude is opened first (on the base sketch) and the side face clicked afterwards."""
+    app.new()
+    app.sketch({"rect": [-30, -20, 30, 20]})
+    app.call("extrude", sketch=0, distance=30, mode="new")
+    app.view("iso")
+    app.verb("extrude")
+    app.click_world(30, 0, 15)
+
+
+def first_of_two(app):
+    """Two boxes; the +X face of the FIRST is picked, then Extrude."""
+    app.new()
+    for n, (rect, height) in enumerate((([-30, -20, 30, 20], 30), ([50, -10, 70, 10], 10))):
+        app.sketch({"rect": rect})
+        app.call("extrude", sketch=2 * n, distance=height, mode="new")
+    app.view("iso")
+    app.click_world(30, 0, 15)
+    app.verb("extrude")
+
+
+def face_then_sketch(app):
+    """A box and a loose sketch beside it: Extrude, click the box's face, then click the sketch."""
+    app.new()
+    app.sketch({"rect": [-30, -20, 30, 20]})
+    app.call("extrude", sketch=0, distance=30, mode="new")
+    app.sketch({"rect": [45, -10, 65, 10]})
+    app.view("iso")
+    app.verb("extrude")
+    app.click_world(30, 0, 15)
+    app.click_world(55, 0, 0)
+
+
+def keyboard_after_face_pick(app):
+    app.new()
+    app.sketch({"rect": [-30, -20, 30, 20]})
+    app.call("extrude", sketch=0, distance=30, mode="new")
+    app.view("iso")
+    app.click(0.9, 0.2)   # empty space: the canvas has the keyboard
+    app.click_world(30, 0, 15)
+    time.sleep(1.0)
+    ok = app.call("ui.inspect")["focus"]["is_canvas"]
+    print("%s push/pull the canvas keeps the keyboard after a face pick" % ("PASS" if ok else "FAIL"))
+    return ok
+
+
+def five(app):
+    app.call("ui.card", set={"distance": 5})
 
 
 def run(app, name, setup, act, expected, tolerance=1.0):
@@ -102,6 +153,12 @@ def main():
         run(app, "negative distance", box, negative, lambda v: v - 5 * slab),
         run(app, "Cut chosen on a positive distance", box, choose_cut, lambda v: v - 5 * slab),
         run(app, "outward Cut that reaches material", channel, cut_across, lambda v: v - 5 * 40 * 15),
+        run(app, "face clicked with the card already open", card_then_face, five, lambda v: v + 5 * slab),
+        run(app, "arrow on a face clicked with the card open", card_then_face, type_on_number, lambda v: v - 6 * slab),
+        run(app, "face of a body that is not the newest", first_of_two, five, lambda v: v + 5 * slab),
+        run(app, "arrow on a body that is not the newest", first_of_two, type_on_number, lambda v: v - 6 * slab),
+        run(app, "sketch clicked after a face", face_then_sketch, five, lambda v: v + 5 * 20 * 20),
+        keyboard_after_face_pick(app),
     ]
     return 0 if all(results) else 1
 

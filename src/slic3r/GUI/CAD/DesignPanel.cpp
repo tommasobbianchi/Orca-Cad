@@ -756,6 +756,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
                 if (m_sel_solid_face >= 0 && !m_doc.body.IsNull()
                     && (m_viewport == nullptr || m_viewport->loop_pick_region() < 0)) {
                     m_extrude_face_src   = m_sel_solid_face;
+                    m_extrude_face_body  = m_sel_solid_body;
                     m_extrude_sketch_ref = -1;
                     open_tool(Tool::Extrude);
                     return;
@@ -3908,7 +3909,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
         // A card whose input is a FACE takes the face under the click even at the whole-body level: the first click on a body selects the
         // whole body and leaves m_sel_solid_face at -1, so the pick silently failed until a second click cycled to the face (the same
         // bug the Plane, CoordSys and Axis tools had). The label and ghost below read m_sel_solid_face.
-        if (level == 1 && face >= 0 && (m_active == Tool::Thicken || m_active == Tool::Shell || m_active == Tool::Draft
+        if (level == 1 && face >= 0 && (m_active == Tool::Extrude || m_active == Tool::Thicken || m_active == Tool::Shell || m_active == Tool::Draft
                                         || m_active == Tool::DeleteFace || m_active == Tool::Project))
             m_sel_solid_face = face;
         // Keep the hit face even at whole-body level: the cycle's first click means "this body",
@@ -4140,6 +4141,19 @@ DesignPanel::DesignPanel(wxWindow* parent)
                 if (m_viewport) m_viewport->set_escalate_on_repick(true);
             }
         }
+        // Extrude card open on something not yet confirmed: the face clicked is what it pushes/pulls
+        // (with End = up to face the click names where to stop instead). The card's status stays.
+        if (m_active == Tool::Extrude && m_edit_index < 0 && (level == 1 || level == 2) && face >= 0) {
+            if (static_cast<ExtrudeEnd>(m_extrude_end->GetSelection()) != ExtrudeEnd::UpToFace
+                && (m_extrude_face_src != face || m_extrude_face_body != body)) {
+                m_extrude_face_src   = face;
+                m_extrude_face_body  = body;
+                m_extrude_sketch_ref = -1;
+                sync_extrude_source();
+            }
+            refresh_preview();
+            return;
+        }
         const int nb = int(m_doc.bodies.size());
         const bool bodytag = nb > 1;
         // Each sub-element line ends by naming the NEXT click (gem). Escalation to the
@@ -4157,8 +4171,8 @@ DesignPanel::DesignPanel(wxWindow* parent)
                                          : _L("Vertex selected — click again for the whole body"))
                  : level == 1 ? (bodytag ? wxString::Format(_L("Body %d selected (whole body) — right-click for what applies to it"), body + 1)
                                          : _L("Whole body selected — right-click for what applies to it"))
-                 : level == 2 ? (bodytag ? wxString::Format(_L("Body %d: face %d selected — right-click to push/pull it, or click again for the whole body"), body + 1, face)
-                                         : wxString::Format(_L("Face %d selected — right-click to push/pull it, or click again for the whole body"), face))
+                 : level == 2 ? (bodytag ? wxString::Format(_L("Body %d: face %d selected — Extrude to push/pull it, or click again for the whole body"), body + 1, face)
+                                         : wxString::Format(_L("Face %d selected — Extrude to push/pull it, or click again for the whole body"), face))
                  : level == 3 && m_sel_solid_edges.size() > 1
                               ? (bodytag ? wxString::Format(_L_PLURAL("Body %d: %zu edge selected — Shift+click adds or removes one, Fillet/Chamfer dresses them all",
                                                                       "Body %d: %zu edges selected — Shift+click adds or removes one, Fillet/Chamfer dresses them all",
@@ -5176,6 +5190,12 @@ static void run_off_ui_thread(wxWindow* parent, const wxString& message, const s
     // Input stays blocked for the whole operation: the worker owns the document, so nothing
     // in the UI may mutate it meanwhile. The dialog only appears if the work is actually slow —
     // a fillet on a small body finishes in milliseconds and must not flash a dialog.
+    // GTK takes the keyboard from a widget that is disabled and does not give it back: after a face
+    // pick every shortcut was dead. Declared before the disabler, so it runs once input is back.
+    struct Refocus {
+        wxWeakRef<wxWindow> w{wxWindow::FindFocus()};
+        ~Refocus() { if (w && wxWindow::FindFocus() == nullptr) w->SetFocus(); }
+    } refocus;
     wxWindowDisabler disabler;
     std::unique_ptr<wxProgressDialog> dlg;
     int elapsed_ms = 0;
@@ -5646,6 +5666,7 @@ void DesignPanel::on_add_extrude()
     const std::string name = feature_name(_L("Extrude"));
     const int n_before = int(m_doc.features.size());
     int idx = -1;
+    const int face_body = m_extrude_face_src >= 0 ? m_extrude_face_body : -1;
     if (m_extrude_face_src >= 0) {
         // Onshape face-extrude: the picked solid face is the profile (no sketch wire).
         idx = m_doc.add_extrude_face(m_extrude_face_src, m_distance->GetValue(), false, mode, name);
@@ -5684,7 +5705,7 @@ void DesignPanel::on_add_extrude()
         f.thin_out    = m_thin_out->GetValue();
         f.up_to_face  = (f.extrude_end == ExtrudeEnd::UpToFace) ? m_sel_solid_face : -1;
         // multi-body: act on the picked body, else the body the profile touches (-1 = last)
-        f.target_body = m_sel_solid_body >= 0 ? m_sel_solid_body : m_extrude_auto_body;
+        f.target_body = face_body >= 0 ? face_body : m_sel_solid_body >= 0 ? m_sel_solid_body : m_extrude_auto_body;
         // On-face Text/SVG remembers its host body even after the face pick was cleared by
         // the placement recompute, so the engraving Cut hits the right solid.
         if (m_extrude_sketch_ref >= 0 && m_extrude_sketch_ref < int(m_doc.features.size())
@@ -11613,6 +11634,7 @@ void DesignPanel::edit_feature_at(int sel)
         break;
     case CadFeatureType::Extrude:
         m_edit_index = sel;
+        m_extrude_face_src = -1;
         load_feature_into_dialog(f);
         open_tool(Tool::Extrude);
         break;
@@ -12371,6 +12393,7 @@ CadFeature DesignPanel::build_candidate(Tool t) const
         && m_active != Tool::ThickenSurface)
         f.target_body = (m_active == Tool::Extrude && m_sel_solid_body < 0) ? m_extrude_auto_body
                                                                            : m_sel_solid_body;
+    if (!editing && m_active == Tool::Extrude && f.extrude_src_face >= 0) f.target_body = m_extrude_face_body;   // the body the face is on
     if (m_active == Tool::Sweep && m_sweep_profile_face >= 0) f.target_body = m_sweep_profile_face_body;   // the body the profile face is on
     return f;
 }
@@ -12929,6 +12952,13 @@ bool DesignPanel::sketch_take_pick(int feat, int entity)
         (m_active == Tool::SurfaceExtrude ? m_surf_extrude_sketch_ref : m_surf_fill_sketch_ref) = feat;
         return true;
     }
+    if (m_active == Tool::Extrude) {   // the sketch clicked is the profile, also after a face was
+        if (m_edit_index >= 0 || (m_extrude_face_src < 0 && m_extrude_sketch_ref == feat)) return false;
+        m_extrude_face_src   = -1;
+        m_extrude_sketch_ref = feat;
+        sync_extrude_source();
+        return true;
+    }
     if (m_active == Tool::Sweep) {
         if (m_armed_slot != m_sweep_profile_slot) return false;   // otherwise the click names the path (the handler below)
         // A sketch with several closed shapes: the click names ONE (the stroke it hit, or the region it landed in), as in a loft.
@@ -13249,7 +13279,8 @@ void DesignPanel::update_extrude_gizmo()
         // plane's canonical point near the world origin, NOT on the face, which is why the arrow
         // used to land on the bed. Carry the body's display Move transform so the arrow sits where
         // the body is actually shown.
-        const int b = int(m_doc.bodies.size()) - 1;   // matches route_feature's default context
+        const int b = m_extrude_face_body >= 0 && m_extrude_face_body < int(m_doc.bodies.size())
+                          ? m_extrude_face_body : int(m_doc.bodies.size()) - 1;   // route_feature's default context
         TopoDS_Face srcf = GeometryEngine::face_by_index(m_doc.bodies[b].shape, m_extrude_face_src);
         if (!srcf.IsNull()) {
             plane = SketchPlane::from_face(srcf);
@@ -14311,6 +14342,39 @@ void DesignPanel::push_polygon_params()
     m_viewport->set_sketch_polygon_edge(m_poly_edge);
 }
 
+// What the Extrude card says and defaults to for its profile: m_extrude_face_src, else m_extrude_sketch_ref.
+void DesignPanel::sync_extrude_source()
+{
+    if (m_extrude_face_src >= 0)
+        m_extrude_sketch_label->SetLabel(
+            wxString::Format(_L("Face %d (push/pull)"), m_extrude_face_src));
+    else if (m_extrude_sketch_ref >= 0 && m_extrude_sketch_ref < int(m_doc.features.size()))
+        m_extrude_sketch_label->SetLabel(_L("Sketch: ") +
+            wxString::FromUTF8(m_doc.features[m_extrude_sketch_ref].name));
+    // The default is inferred from where the profile is (charter L6: most extrudes join).
+    // A profile drawn on or touching a solid joins THAT body; a pushed/pulled face joins
+    // its own body; a profile in free space is a New body, so overlapping extrudes are
+    // never silently fused into something they do not touch. Engraving art onto a face
+    // still defaults to Cut. (Edit-mode keeps the feature's stored mode, set below.)
+    m_extrude_auto_body = -1;
+    m_pp_mode = -1;
+    if (m_edit_index < 0) {
+        const bool on_face_import =
+            m_extrude_sketch_ref >= 0 && m_extrude_sketch_ref < int(m_doc.features.size())
+            && m_doc.features[m_extrude_sketch_ref].import_on_face;
+        if (on_face_import) {
+            m_mode->SetSelection(2);     // Cut — engrave into the face
+            m_flip->SetValue(true);      // extrude inward (the face normal points out)
+        } else if (m_extrude_face_src >= 0) {
+            m_mode->SetSelection(1);     // Join — push/pull grows the face's own body
+            m_flip->SetValue(false);     // the arrow starts outwards
+        } else {
+            m_extrude_auto_body = m_doc.body_touching_sketch(m_extrude_sketch_ref);
+            m_mode->SetSelection(m_extrude_auto_body >= 0 ? 1 : 0);   // Join : New body
+        }
+    }
+}
+
 void DesignPanel::open_tool(Tool t)
 {
     end_body_move(true);   // first: arm_transform_gizmo below takes over the same gizmo
@@ -14455,35 +14519,7 @@ void DesignPanel::open_tool(Tool t)
         m_dressup_size2->Enable(false);
     }
 
-    if (t == Tool::Extrude) {
-        if (m_extrude_face_src >= 0)
-            m_extrude_sketch_label->SetLabel(
-                wxString::Format(_L("Face %d (push/pull)"), m_extrude_face_src));
-        else if (m_extrude_sketch_ref >= 0 && m_extrude_sketch_ref < int(m_doc.features.size()))
-            m_extrude_sketch_label->SetLabel(_L("Sketch: ") +
-                wxString::FromUTF8(m_doc.features[m_extrude_sketch_ref].name));
-        // The default is inferred from where the profile is (charter L6: most extrudes join).
-        // A profile drawn on or touching a solid joins THAT body; a pushed/pulled face joins
-        // its own body; a profile in free space is a New body, so overlapping extrudes are
-        // never silently fused into something they do not touch. Engraving art onto a face
-        // still defaults to Cut. (Edit-mode keeps the feature's stored mode, set below.)
-        m_extrude_auto_body = -1;
-        m_pp_mode = -1;
-        if (m_edit_index < 0) {
-            const bool on_face_import =
-                m_extrude_sketch_ref >= 0 && m_extrude_sketch_ref < int(m_doc.features.size())
-                && m_doc.features[m_extrude_sketch_ref].import_on_face;
-            if (on_face_import) {
-                m_mode->SetSelection(2);     // Cut — engrave into the face
-                m_flip->SetValue(true);      // extrude inward (the face normal points out)
-            } else if (m_extrude_face_src >= 0) {
-                m_mode->SetSelection(1);     // Join — push/pull grows the face's own body
-            } else {
-                m_extrude_auto_body = m_doc.body_touching_sketch(m_extrude_sketch_ref);
-                m_mode->SetSelection(m_extrude_auto_body >= 0 ? 1 : 0);   // Join : New body
-            }
-        }
-    }
+    if (t == Tool::Extrude) sync_extrude_source();
 
     // Retitle the active card's header: edit-mode shows the feature's real name,
     // add-mode previews the type + next feature number (Onshape "Extrude 1").
