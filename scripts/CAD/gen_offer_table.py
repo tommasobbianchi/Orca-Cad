@@ -8,11 +8,12 @@ The map exists ONCE: the atlas is the only place a verb's row, key, icon and ref
 string are written down, so the menu the user sees cannot drift from the table the code
 is compiled against.
 
-Output: src/slic3r/GUI/CAD/DesignOffer.hpp, checked in and never hand-edited.
+Output: src/slic3r/GUI/CAD/DesignOffer.hpp, checked in and never hand-edited (the gate runs --check).
 """
 
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))       # scripts/CAD
@@ -208,6 +209,13 @@ def main():
         print(f"{os.path.relpath(OUT, REPO)} DIFFERS from tool_atlas.json:")
         print("\n".join(d[:60]))
         return 1
+    # Rewriting must never lose a tool. A verb that is in the header and not in the atlas was added
+    # by hand (tvmu: print_check, sk_poly_edge): put it in the atlas, or say --drop to remove it.
+    if os.path.exists(OUT) and "--drop" not in sys.argv:
+        had = re.findall(r'^    \{"([a-z0-9_]+)",', open(OUT, encoding="utf-8").read(), re.M)
+        lost = sorted(set(had) - {v["id"] for v in A["verbs"]})
+        if lost:
+            sys.exit(f"not written: the header has verbs the atlas does not: {', '.join(lost)} (--drop removes them)")
     with open(OUT, "w", encoding="utf-8") as f:
         f.write(text)
     wired = sum(1 for v in A["verbs"] if v.get("action"))

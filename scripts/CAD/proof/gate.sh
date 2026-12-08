@@ -35,6 +35,9 @@ launch_app() {
     for at in "1219 582" "1104 632"; do timeout 5 xdotool mousemove $at click 1; nap 2; done
 }
 
+# the tool table the app is compiled from must be exactly what the atlas generates: no tool added by hand
+python3 "$HERE/../gen_offer_table.py" --check || { echo "gate rc=1"; exit 1; }
+
 launch_app ${ORCA_PROOF_DISPLAY:-17} main
 APP1=$APP; SOCK1=$SOCK; APPLOG=$WORK/app-main.log
 

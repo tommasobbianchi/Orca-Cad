@@ -549,7 +549,7 @@
       "refusal": "Tie rod needs a body or its flat end face",
       "gui": true,
       "action": "btn:tie_rod",
-      "icon": "design_hole",
+      "icon": "design_tie_rod",
       "hint": "Anti-warp steel tie bar sealed inside the part: pick the end face it enters from"
     },
     {
@@ -1049,6 +1049,32 @@
       "action": "btn:mass",
       "icon": "info",
       "hint": "Report the volume and surface area of the selected body"
+    },
+    {
+      "id": "print_check",
+      "name": "Print check",
+      "slot": "reference",
+      "key": null,
+      "feature": null,
+      "mcp": "print_check",
+      "accepts": [
+        "none",
+        "body_solid",
+        "face_planar",
+        "face_cyl",
+        "face_other",
+        "edge_str",
+        "edge_circ",
+        "vertex"
+      ],
+      "needs": {
+        "bodies": 1
+      },
+      "refusal": null,
+      "gui": true,
+      "action": "btn:printcheck",
+      "icon": "design_check",
+      "hint": "Check the selected body for FDM printing: overhangs, bridges, horizontal holes, walls, orientation, clearance — reports, changes nothing"
     },
     {
       "id": "quotes",
@@ -1808,6 +1834,29 @@
       "family": "Polygon",
       "icon": "design_polygon",
       "hint": "Measure the polygon to its corners (inscribed)"
+    },
+    {
+      "id": "sk_poly_edge",
+      "name": "Edge",
+      "slot": "create",
+      "key": null,
+      "feature": "Sketch",
+      "mcp": null,
+      "accepts": [
+        "sk_none",
+        "sk_point",
+        "sk_line",
+        "sk_arc",
+        "sk_2ent"
+      ],
+      "needs": {},
+      "refusal": null,
+      "gui": true,
+      "action": "btn:polyfit#2",
+      "mode": "sketch",
+      "family": "Polygon",
+      "icon": "design_polygon",
+      "hint": "Click the two ends of one side; the polygon is built on its left (click them the other way round to flip it)"
     },
     {
       "id": "sk_poly_circumscribed",
