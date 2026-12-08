@@ -557,8 +557,7 @@ void draw_table_field(TableField* t, float em, std::function<void()> refocus)
                 if (refocus) t->CallAfter(refocus);
             }
             if (t->on_menu && ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
-                t->user_menu(i, wxGetMousePosition());
-                if (refocus) t->CallAfter(refocus);
+                t->user_menu(i, wxGetMousePosition(), refocus);
             }
             for (int c = 1; c < cols; ++c) {
                 ImGui::TableSetColumnIndex(c);

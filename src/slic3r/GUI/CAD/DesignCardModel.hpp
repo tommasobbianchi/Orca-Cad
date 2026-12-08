@@ -341,9 +341,10 @@ public:
 
     std::function<void()> on_activate;   // a double click on a row
     std::function<void(int row, const wxPoint& screen)> on_menu;   // a right click on a row (already selected)
-    void user_menu(int i, const wxPoint& pos)
+    void user_menu(int i, const wxPoint& pos, std::function<void()> after)
     {
-        CallAfter([this, i, pos] { m_sel = i; if (on_menu) on_menu(i, pos); });
+        // `after` runs once the menu has closed: a focus change queued beside it would dismiss the popup the moment it opens.
+        CallAfter([this, i, pos, after] { m_sel = i; if (on_menu) on_menu(i, pos); if (after) after(); });
     }
     std::set<std::string> highlight;     // names (column 0) of rows to light up, set by the owner every frame
     void user_select(int i, bool activate)
