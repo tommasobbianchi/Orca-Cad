@@ -37,6 +37,7 @@
 #include <Geom_BSplineCurve.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepOffsetAPI_MakeOffset.hxx>
 #include <NCollection_List.hxx>
 #include <BRepAlgoAPI_Common.hxx>
@@ -3534,6 +3535,40 @@ static int solid_count(const TopoDS_Shape& s)
     return n;
 }
 
+// A - T holds nothing that lies inside T. OCCT can nevertheless hand the removed piece back as a solid of its own when the
+// tool lies on a face of the body (a slit from the top face through the skin over a chamfered bore): drop such pieces.
+// A piece is tested with its centre of mass, when that is a point of the piece: a Common() with the tool comes out empty
+// on exactly the geometry that causes this.
+static TopoDS_Shape drop_removed_pieces(const TopoDS_Shape& cut, const TopoDS_Shape& tool)
+{
+    if (solid_count(cut) < 2) return cut;
+    auto inside = [](const TopoDS_Shape& solid, const gp_Pnt& at) {
+        BRepClass3d_SolidClassifier c(solid, at, 1e-7);
+        return c.State() == TopAbs_IN;
+    };
+    BRep_Builder    builder;
+    TopoDS_Compound keep;
+    builder.MakeCompound(keep);
+    TopoDS_Shape last;
+    int          kept = 0, dropped = 0;
+    for (TopExp_Explorer ex(cut, TopAbs_SOLID); ex.More(); ex.Next()) {
+        GProp_GProps props;
+        BRepGProp::VolumeProperties(ex.Current(), props);
+        bool removed = false;
+        if (inside(ex.Current(), props.CentreOfMass()))
+            for (TopExp_Explorer t(tool, TopAbs_SOLID); t.More() && !removed; t.Next()) removed = inside(t.Current(), props.CentreOfMass());
+        if (removed) {
+            ++dropped;
+            continue;
+        }
+        builder.Add(keep, ex.Current());
+        last = ex.Current();
+        ++kept;
+    }
+    if (dropped == 0) return cut;
+    return kept == 1 ? last : TopoDS_Shape(keep);
+}
+
 // Merge faces and edges that lie on the same surface. A pull leaves the old side faces and the new
 // walls coplanar and split; without this a later fillet or shell sees a seam that is not there.
 static TopoDS_Shape unify_same_domain(const TopoDS_Shape& s)
@@ -3570,9 +3605,10 @@ static void combine_into(BooleanMode mode, TopoDS_Shape& result, bool& have_body
         BRepAlgoAPI_Cut cut(result, tool);
         if (!cut.IsDone() || cut.Shape().IsNull())
             throw CombineFailed(_u8L("Cut failed"), tool);
-        if (solid_count(cut.Shape()) == 0)
+        const TopoDS_Shape left = drop_removed_pieces(cut.Shape(), tool);
+        if (solid_count(left) == 0)
             throw CombineFailed(_u8L("the cut would remove the whole body"), tool);
-        result = cut.Shape();
+        result = left;
     } else if (mode == BooleanMode::Intersect) {
         BRepAlgoAPI_Common common(result, tool);
         if (!common.IsDone() || common.Shape().IsNull())
@@ -4634,7 +4670,7 @@ void CadDocument::apply_boolean(std::vector<CadBody>& bodies, const CadFeature& 
     TopoDS_Shape result;
     switch (f.mode) {
     case BooleanMode::Add:       { BRepAlgoAPI_Fuse   op; result = run(op); break; }   // union
-    case BooleanMode::Cut:       { BRepAlgoAPI_Cut    op; result = run(op); break; }   // target - tool
+    case BooleanMode::Cut:       { BRepAlgoAPI_Cut    op; result = drop_removed_pieces(run(op), tools.First()); break; }   // target - tool
     case BooleanMode::Intersect: { BRepAlgoAPI_Common op; result = run(op); break; }   // overlap
     default: throw std::runtime_error("boolean: choose Union, Subtract or Intersect");   // New means nothing between two bodies
     }

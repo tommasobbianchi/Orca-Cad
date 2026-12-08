@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Fixed bugs that need the running app:  check-fixes.py <mcp socket>
+
+Each check failed before its fix."""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "proof"))
+import proof  # noqa: E402
+
+FAILED = []
+
+
+def check(ok, what, got=""):
+    print("%s %s %s" % ("PASS" if ok else "FAIL", what, "" if ok else got))
+    if not ok:
+        FAILED.append(what)
+
+
+def attempt(app, method, **params):
+    try:
+        return app.call(method, **params)
+    except RuntimeError as e:
+        return {"ok": False, "error": str(e)}
+
+
+def bodies(app):
+    return [(round(b["volume"], 1), b["faces"]) for b in app.call("inspect_design")["bodies"]]
+
+
+def reserved_variable_names(app):
+    app.new()
+    for kw in (dict(name="floor", expr="1.5"), dict(name="2x", expr="3"), dict(variables={"in": "3", "ok_name": "1"})):
+        r = attempt(app, "set_variable", **kw)
+        check(r.get("ok") is False, "variables: %s is refused" % (kw.get("name") or "in"), r)
+    r = attempt(app, "set_variable", name="wall", expr="floor*2")
+    check(r.get("ok") is False, "variables: an expression cannot read the refused name", r)
+    check(attempt(app, "set_variable", name="floor_h", expr="1.5").get("ok") is True, "variables: a good name is taken")
+
+
+def slit_through_a_bore_skin(app):
+    """A slit sketched ON the top face, cut down through the skin over a chamfered bore, leaves one body."""
+    app.new()
+    corners = [(0, 60), (18, 68), (18, 77), (0, 85)]
+    app.sketch({"entities": [{"type": "line", "p0": corners[i], "p1": corners[(i + 1) % 4]} for i in range(4)]})
+    app.call("extrude", sketch=0, distance=7, boolean="new")
+    app.call("plane", offset=18, base=2)
+    bore = app.sketch({"type": "circle", "center": [72.5, 3.5], "radius": 2.9}, plane="datum:0")
+    app.call("extrude", sketch=bore, distance=12, boolean="subtract", flip=True)
+    mouth = max((e for e in app.call("query_topology", body=0)["edges"] if e.get("kind") == "circle"), key=lambda e: e["center"][0])
+    app.call("chamfer", body=0, edge=mouth["id"], distance=0.6)
+    before = bodies(app)
+    app.call("plane", offset=7, base=0)
+    slit = app.sketch({"rect": [6, 72, 18, 73]}, plane="datum:1")
+    app.call("extrude", sketch=slit, distance=3.5, boolean="subtract", flip=True)
+    after = bodies(app)
+    check(len(after) == 1 and after[0][0] < before[0][0] - 7, "slit: one body, the strip is gone", "%s -> %s" % (before, after))
+
+
+def main(argv):
+    app = proof.App(argv[1])
+    for case in (reserved_variable_names, slit_through_a_bore_skin):
+        try:
+            case(app)
+        except Exception as e:  # a broken case must not hide the others
+            check(False, case.__name__, repr(e))
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
