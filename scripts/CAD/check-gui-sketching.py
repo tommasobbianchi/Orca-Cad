@@ -768,9 +768,6 @@ def rung_mirror():
     key("q", 0.6)                                    # Q: the axis is reference, not material
     key("l", 0.6)
     draw_line(0, -40, 0, 40, 80, 90)                 # the axis, on x = 0
-    # Drawing leaves the axis selected, and Q on a selection converts it: drop the selection first.
-    key("Escape", 0.6)
-    clickmm(-90, 60)
     key("q", 0.6)                                    # back to real geometry
     key("l", 0.6)
     draw_line(0, -40, 50, -40, 50, 0)
@@ -1951,8 +1948,6 @@ def rung_mirror_arcs():
     key("q", 0.6)
     key("l", 0.6)
     draw_line(0, -40, 0, 40, 80, 90)                 # the axis, on x = 0
-    key("Escape", 0.6)                               # drop the selection, or Q converts the axis
-    clickmm(-90, 60)
     key("q", 0.6)
     key("s", 0.6)                                    # slot: two centreline ends, then the width
     clickmm(-70, -10); clickmm(-30, -10); clickmm(-30, 0)
