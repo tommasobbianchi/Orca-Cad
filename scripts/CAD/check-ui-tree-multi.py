@@ -63,8 +63,10 @@ def click_row(i, mods=None, n=None):
     return call("ui.inspect")["tree"]["selected"]
 
 
-call("ui.option", name="imgui_tree", value=True) if False else call("ui_option", name="imgui_tree", value=True)
+# The Design tab is shown first: its first showing brings up the left panel, which takes the tree back off the canvas.
 call("screenshot", path="/tmp/ui-multi.png", view="iso", fit=True)
+time.sleep(1.0)
+call("ui_option", name="imgui_tree", value=True)
 time.sleep(1.0)
 call("new_document", discard_changes=True)
 for w in (20, 16, 12):

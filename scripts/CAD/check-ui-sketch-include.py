@@ -166,7 +166,7 @@ call("run_verb", verb="sk_dimension"); time.sleep(0.4)
 cD = ncons()
 p = scr([mx - 8.0, my])                                    # on the top (fixed) edge, clear of the line just drawn
 call("ui.move", at=p); call("ui.click", at=p); time.sleep(0.4)
-q = scr([mx - 8.0, my + 6.0])
+q = scr([mx - 8.0, my - 6.0])                              # placed inside the face: above the edge is under the on-canvas toolbar
 call("ui.move", at=q); call("ui.click", at=q); time.sleep(0.6)
 d = call("sketch_describe")
 check(ncons() == cD and d["solve_ok"], "a length the sketch already fixes adds no constraint and the sketch stays solved (%d -> %d, solve_ok=%s)" % (cD, ncons(), d["solve_ok"]))

@@ -569,7 +569,7 @@ def clear_sketch():
     verb's rung independent without paying for a fresh sketch (four calibration probes) each time.
     """
     keep_as_drawn()          # a shape left mid-edit freezes the canvas for whatever comes next
-    n = len(G.describe()["entities"])
+    n = len(G.call("sketch_describe")["entities"])   # every index, the origin point G.describe() hides included
     if n:
         G.call("sketch_delete", entities=list(range(n)))
 
@@ -1082,6 +1082,34 @@ def rung_transforms():
     G.reset_document()
 
 
+def cap_loop_areas(edges):
+    """The areas of the closed outlines on the far cap of a 1 mm straight extrusion of straight-sided shapes."""
+    up = next(e for e in edges if abs(e["length"] - 1.0) < 1e-6)
+    d = [b - a for a, b in zip(up["p0"], up["p1"])]
+    height = lambda p: sum(a * b for a, b in zip(p, d))
+    top = max(height(e[k]) for e in edges for k in ("p0", "p1"))
+    key = lambda p: tuple(round(v, 5) for v in p)
+    left = [(key(e["p0"]), key(e["p1"])) for e in edges
+            if all(abs(height(e[k]) - top) < 1e-5 for k in ("p0", "p1"))]
+    areas = []
+    while left:
+        start, at = left.pop()
+        ring = [start, at]
+        while at != start:
+            i = next((i for i, e in enumerate(left) if at in e), None)
+            if i is None:
+                break                                  # an open chain: not a loop
+            a, b = left.pop(i)
+            at = b if a == at else a
+            ring.append(at)
+        if at == start:
+            n = [0.0, 0.0, 0.0]                        # Newell: the area of a planar polygon, any plane
+            for p, q in zip(ring, ring[1:]):
+                n = [n[0] + p[1] * q[2] - p[2] * q[1], n[1] + p[2] * q[0] - p[0] * q[2], n[2] + p[0] * q[1] - p[1] * q[0]]
+            areas.append(0.5 * math.sqrt(sum(v * v for v in n)))
+    return areas
+
+
 def rung_art():
     """O7 — Text and SVG: the last two 2D verbs, and the only two that open a dialog.
 
@@ -1109,11 +1137,18 @@ def rung_art():
             "choosing it opens the Text dialog")
     G.typ("LT", 0.4)
     G.key("Return", 2.5)
-    lp = G.loops()
-    G.check("CLOSED", len(lp) == 2 and all(l["closed"] for l in lp),
-            f"two letters came back as {len(lp)} closed loops")
-    G.check("VERTEX", all(abs(l["area"]) > 1.0 for l in lp),
-            f"both enclose real area: {[round(abs(l['area']), 3) for l in lp]}")
+    # Text is a feature of its own, not entities of the open sketch: the dialog hands it to the move / scale gizmo and a
+    # second Enter places it. Its outlines are graded on what they extrude to (L and T are straight-sided, no holes).
+    G.key("Return", 2.5)
+    text = [f for f in G.call("describe_scene")["features"] if f["name"].startswith("Text")]
+    G.leave_sketch()
+    areas = []
+    if text:
+        G.call("extrude", sketch=text[-1]["index"], distance=1)
+        areas = cap_loop_areas(G.call("query_topology", body=0)["edges"])
+    G.check("CLOSED", len(areas) == 2, f"two letters came back as {len(areas)} closed loops")
+    G.check("VERTEX", len(areas) == 2 and all(a > 1.0 for a in areas),
+            f"both enclose real area: {[round(a, 3) for a in areas]}")
 
     # --- SVG ----------------------------------------------------------------------------------
     # A file whose proportions are known EXACTLY, so the assertion does not depend on what the
@@ -1125,6 +1160,9 @@ def rung_art():
     G.sh("cat > %s <<'EOF'\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\" "
          "viewBox=\"0 0 40 20\"><path d=\"M0,0 L40,0 L40,20 L0,20 Z\" fill=\"black\"/>"
          "</svg>\nEOF" % svg)
+    G.reset_document()
+    fresh_sketch("p")
+    G.key("Escape", 0.5)
     clear_sketch()
     o = open_offer(*free)
     G.check("OFFER", "sk_svg" in o.verbs, "sk_svg is offered too")
@@ -1208,6 +1246,9 @@ def main():
     # click only selects the tab — the second is what brings the viewport forward. A ladder that
     # clicked once drew its whole first rung into a webview.
     G.go_design(); G.go_design()
+    # This ladder walks a GTK menu with the arrow keys and reads the [OFFER] trace it writes. The app now opens the
+    # on-canvas menu by default, which has neither, so ask for the other one.
+    G.call("ui_option", name="imgui_menu", value=False)
     G.key("Escape", 0.4)
     G.reset_document()
     for name in want:

@@ -245,7 +245,7 @@ RIBBON_DX = -56
 # Feature-tree rows, measured on the rig at 1920x1080: the list's first row is centred at y=215,
 # then 23 px apart. The first two rows are the Origin and the Bed, unframed on the card above the
 # features' own framed list, so the first FEATURE row sits two rows and TREE_GAP further down;
-# reset_document and the reopening double-click both need a feature. TREE_GAP is the list's
+# the reopening double-click needs a feature. TREE_GAP is the list's
 # 12 px top margin plus its 1 px frame, derived rather than measured -- re-measure on the rig, like
 # RIBBON_DX.
 # x=300, not the label: a second click ON the label opens the inline rename, and Delete then
@@ -253,8 +253,7 @@ RIBBON_DX = -56
 #
 # CHROME_DY applies here too, and this was the one chrome constant that did not carry it. The
 # unshifted click lands 26 px BELOW the first row -- just past its 23 px height -- so the row is
-# never selected, Delete does nothing, and reset_document spends 40 rounds on it before dying
-# with "could not empty the feature tree". That names the feature tree, which is not the fault.
+# never selected and nothing that follows acts on it.
 TREE_GAP = 12 + 1
 TREE_ROW0 = (300, 215 + 2 * 23 + TREE_GAP + CHROME_DY)
 
@@ -265,21 +264,17 @@ def go_design():
 
 
 def reset_document():
-    """Delete every committed feature, by picking its tree row and pressing Delete.
+    """Start from an empty document.
 
     A rung that ends in Constrain COMMITS its sketch, and the next rung's Constrain resolves
     'the last sketch' — which is then the PREVIOUS rung's. That is how D2 first read a rectangle
     of exactly 120 x 80 back from a sketch it had drawn at 120.020087: it was grading a sketch
-    left behind by an earlier run. The document is part of the fixture; reset it like one.
+    left behind by an earlier run. The document is part of the fixture; reset it like one, through
+    the socket: the feature tree is drawn on the canvas and its rows have no fixed place.
     """
     go_design()
     leave_sketch()
-    for _ in range(40):
-        if not call("describe_scene")["features"]:
-            return
-        click(*TREE_ROW0, pause=0.35)
-        key("Delete", 0.5)
-    die("could not empty the feature tree")
+    call("new_document", discard_changes=True)
 
 
 def enter_sketch(tool_key, plane_px=(915, 560)):
