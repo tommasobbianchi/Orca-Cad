@@ -5689,6 +5689,19 @@ static bool valid_variable_name(const std::string& n)
     return !expr_builtin(n);
 }
 
+static std::string bad_variable_name(const std::string& n)
+{
+    return format(_u8L("\"%1%\" is not a valid variable name (letters, digits and _, not starting with a digit, not a built-in)"), n);
+}
+
+bool CadDocument::can_set_variable(const std::string& name, std::string& err) const
+{
+    err.clear();
+    if (variables.count(name) || valid_variable_name(name)) return true;
+    err = bad_variable_name(name);
+    return false;
+}
+
 // `expr` with every identifier token equal to `from` replaced by `to`.
 static std::string rename_identifier(const std::string& expr, const std::string& from, const std::string& to, bool& changed)
 {
@@ -5715,7 +5728,7 @@ bool CadDocument::rename_variable(const std::string& from, const std::string& to
 {
     err.clear();
     if (!variables.count(from)) { err = format(_u8L("no variable named \"%1%\""), from); return false; }
-    if (!valid_variable_name(to)) { err = format(_u8L("\"%1%\" is not a valid variable name (letters, digits and _, not starting with a digit, not a built-in)"), to); return false; }
+    if (!valid_variable_name(to)) { err = bad_variable_name(to); return false; }
     if (from != to && variables.count(to)) { err = format(_u8L("a variable named \"%1%\" already exists"), to); return false; }
     bool unused = false;
     std::map<std::string, std::string> vs;

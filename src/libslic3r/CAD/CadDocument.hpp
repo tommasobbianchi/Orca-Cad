@@ -768,6 +768,9 @@ public:
     int add_nut_trap(const std::string& designation, double x, double y, double slot, const SketchPlane& plane,
                      int target_body, bool flip, bool bolt_hole, double bridge_layer_h);
     bool        rename_variable(const std::string& from, const std::string& to, std::string& err);
+    // May a variable of this name be set? A NEW name must be an identifier that is no built-in (pi, a function, a unit):
+    // an expression could never read it. A name the document already has stays editable.
+    bool        can_set_variable(const std::string& name, std::string& err) const;
     std::string variables_csv() const;
     int         variables_from_csv(const std::string& csv, std::string& err);
     // Does a feature of this type leave a body behind? Sketches, datums, the helix curve and

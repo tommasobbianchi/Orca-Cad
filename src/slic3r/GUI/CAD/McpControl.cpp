@@ -5214,7 +5214,7 @@ json action_set_variable(DesignPanel* panel, const json& params)
         CadDocument& doc = panel->mcp_doc();
         std::vector<std::pair<std::string, std::string>> todo;   // validated first: a refusal must leave the document untouched
         for (const auto& [k, v] : params["variables"].items()) {
-            if (k.empty()) throw std::runtime_error("a variable needs a name");
+            if (std::string why; !doc.can_set_variable(k, why)) throw std::runtime_error(why);
             if (v.is_string()) todo.emplace_back(k, v.get<std::string>());
             else if (v.is_number()) { std::ostringstream os; os.imbue(std::locale::classic()); os.precision(15); os << v.get<double>(); todo.emplace_back(k, os.str()); }
             else throw std::runtime_error("variable '" + k + "': the value is an expression string or a number");
@@ -5232,7 +5232,7 @@ json action_set_variable(DesignPanel* panel, const json& params)
     CadDocument& doc = panel->mcp_doc();
     std::string name = params["name"].get<std::string>();
     std::string expr = params["expr"].get<std::string>();
-    std::string old = doc.variables.count(name) ? doc.variables[name] : "";
+    if (std::string why; !doc.can_set_variable(name, why)) return json{{"ok", false}, {"name", name}, {"error", why}};
     { PhaseLog t("checkpoint"); doc.checkpoint(); }
     doc.variables[name] = expr;
     bool ok;

@@ -15254,6 +15254,7 @@ void DesignPanel::on_add_variable()
 
     const std::string name_str = name.ToUTF8().data();
     const std::string expr_str = expr.ToUTF8().data();
+    if (std::string why; !m_doc.can_set_variable(name_str, why)) { set_status(StatusKind::Error, wxString::FromUTF8(why)); return; }
 
     m_doc.checkpoint();
     m_doc.variables[name_str] = expr_str;

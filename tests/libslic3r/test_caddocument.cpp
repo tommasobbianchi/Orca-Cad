@@ -12455,3 +12455,22 @@ TEST_CASE("New datum planes are numbered, and a name in use is not taken again",
     doc.add_plane(0, 30, 0, 0, doc.next_plane_name());
     CHECK(doc.next_plane_name() == "Plane3");   // Plane2 is still there
 }
+
+TEST_CASE("A variable cannot take a name no expression could read", "[CadDocument][variables]")
+{
+    CadDocument doc;
+    std::string err;
+    for (const char* bad : {"floor", "pi", "min", "mm", "in", "2x", "a b", ""}) {
+        INFO(bad);
+        CHECK_FALSE(doc.can_set_variable(bad, err));
+        CHECK_FALSE(err.empty());
+    }
+    for (const char* good : {"floor_h", "wall", "_t", "x2"}) {
+        INFO(good);
+        CHECK(doc.can_set_variable(good, err));
+    }
+    // a document that already holds such a name can still edit it (or rename it away)
+    doc.variables["floor"] = "1.5";
+    CHECK(doc.can_set_variable("floor", err));
+    CHECK(doc.rename_variable("floor", "floor_h", err));
+}
