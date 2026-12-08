@@ -189,6 +189,51 @@ def _eval_expr(text, params):
 BOOL = {"new": "new", "add": "union", "join": "union", "remove": "subtract", "cut": "subtract", "intersect": "intersect"}
 
 
+def tangent_chain(edges, seed):
+    """The seed ids plus every edge reachable by repeatedly stepping to an edge that shares an end point (distance < 1e-4)
+    whose tangent there is parallel to the current edge's tangent (|cos| > 0.999). `edges` is a query_topology edge list:
+    a line's tangent is p1 - p0; a circle's tangent is the plane normal (p0-center) x (mid-center) crossed with the radius;
+    any other kind takes its direction from the end sample and its neighbour in "samples" (an edge without samples never
+    chains). Empty seed returns []."""
+    def tangents(e):
+        """((point, direction), ...) at the edge's ends; no usable end -> no pairs."""
+        p0, p1 = e["p0"], e["p1"]
+        if e["kind"] == "line":
+            d = [q - p for p, q in zip(p0, p1)]
+            return [] if sum(c * c for c in d) < 1e-24 else [(p0, d), (p1, d)]
+        if e["kind"] == "circle":
+            u = [a - b for a, b in zip(p0, e["center"])]
+            v = [a - b for a, b in zip(e["mid"], e["center"])]
+            n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+            if sum(c * c for c in n) < 1e-18:
+                return []
+            out = []
+            for p in (p0, p1):
+                r = [a - b for a, b in zip(p, e["center"])]
+                out.append((p, [n[1] * r[2] - n[2] * r[1], n[2] * r[0] - n[0] * r[2], n[0] * r[1] - n[1] * r[0]]))
+            return out
+        s = e.get("samples") or []
+        if len(s) < 2:
+            return []
+        return [(p0, [a - b for a, b in zip(s[1], s[0])]), (p1, [a - b for a, b in zip(s[-1], s[-2])])]
+
+    tang = {e["id"]: tangents(e) for e in edges}
+
+    def parallel(a, b):
+        na, nb = math.sqrt(sum(c * c for c in a)), math.sqrt(sum(c * c for c in b))
+        return na > 1e-12 and nb > 1e-12 and abs(sum(x * y for x, y in zip(a, b)) / (na * nb)) > 0.999
+
+    seen, stack = set(seed), list(seed)
+    while stack:
+        for p, t in tang.get(stack.pop(), []):
+            for e in edges:
+                i = e["id"]
+                if i not in seen and any(math.dist(p, q) < 1e-4 and parallel(t, u) for q, u in tang.get(i, ())):
+                    seen.add(i)
+                    stack.append(i)
+    return sorted(seen)
+
+
 class Replay:
     def __init__(self, mcp):
         self.m, self.sketches, self.body, self.fidx, self.entity_index, self.sketch_neg, self.tilted, self.point_sets = mcp, {}, 0, {}, {}, {}, {}, {}
@@ -693,6 +738,8 @@ class Replay:
                         if i not in loop and pts & set(ends(e)):
                             loop.add(i); grew = True
                 ids = [i for i in ids if i != best["id"]] + sorted(loop)
+        if ft.get("tangent_chain"):   # the recipe names one edge of a tangent chain: the app rounds the whole chain
+            ids = tangent_chain(topo["edges"], ids)
         return ids, topo.get("generation")
 
     def op_fillet(self, ft):
