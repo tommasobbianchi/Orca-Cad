@@ -103,6 +103,10 @@ def fitted(app, what, ends):
 def fit_view_clears_the_panels(app):
     plate(app, 300, 10, "top")
     check(fitted(app, "top view, the model is clear of the panels", [(-300, 0, 5), (300, 0, 5)]) > 0, "fit view: the sidebar is open")
+    # the magnifier in the canvas corner ("Fit camera to scene or selected object") is its own code path
+    app.call("ui.click", at=[app.call("ui.inspect")["canvas"]["width"] - 150, 203], hold_ms=300)
+    time.sleep(1.0)
+    fitted(app, "the fit button, the model is clear of the panels", [(-300, 0, 5), (300, 0, 5)])
     plate(app, 10, 300, "left")
     fitted(app, "left view, the model is clear of the panels", [(-10, -300, 5), (-10, 300, 5)])
     app.key("Tab", "shift")

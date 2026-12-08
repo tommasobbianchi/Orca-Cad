@@ -10334,9 +10334,12 @@ void GLCanvas3D::_render_canvas_toolbar()
             // it names what to frame. Framed along the current view, which is often square to a
             // sketch plane; an empty tab falls through to the bed.
             const BoundingBoxf3 design_box = m_design_sketch_tool != nullptr ? m_design_sketch_tool->fit_box(m_volumes) : BoundingBoxf3();
-            if (design_box.defined)
-                _zoom_to_box(design_box);
-            else
+            if (design_box.defined) {
+                if (m_design_sketch_tool->on_frame_box)
+                    m_design_sketch_tool->on_frame_box(design_box);   // clear of the panels drawn over the canvas
+                else
+                    _zoom_to_box(design_box);
+            } else
 #endif
             {
                 select_view("plate");

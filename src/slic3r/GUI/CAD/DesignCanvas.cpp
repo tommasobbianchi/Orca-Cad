@@ -118,6 +118,10 @@ DesignCanvas::DesignCanvas(wxWindow* parent)
         m_print_check_on = get("design_print_check", true);
     }
     m_sketch_tool.on_fit_view = [this] { fit_view(); };
+    m_sketch_tool.on_frame_box = [this](const BoundingBoxf3& box) {
+        fit_uncovered(box, [this, &box] { m_canvas->zoom_to_box(box); });
+        request_repaint();
+    };
     m_sketch_tool.on_commit = [this](const SketchProfile& prof, const SketchPlane& pl) {
         if (m_on_sketch_commit) m_on_sketch_commit(prof, pl);
         if (m_canvas) m_canvas->set_as_dirty();

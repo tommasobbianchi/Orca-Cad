@@ -817,6 +817,7 @@ public:
     // status line, so the tool reports through this instead of writing text itself.
     std::function<void()> on_exit_refused;
     std::function<void()> on_fit_view;   // double-click on empty space; the canvas knows what the sidebar covers
+    std::function<void(const BoundingBoxf3&)> on_frame_box;   // the canvas's fit button, for the same reason
     // The two inner Esc levels, callable on their own so the panel can route one press to one
     // level (see DesignInteraction.hpp). Each returns whether it had anything to unwind.
     bool abort_gesture();   // CadLevel::Gesture — drop the entity being drawn
