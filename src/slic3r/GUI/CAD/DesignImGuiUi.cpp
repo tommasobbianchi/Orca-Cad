@@ -254,7 +254,7 @@ void DesignTreeOverlay::render(ImGuiWrapper& imgui, float scale, float inset_lef
                 if (!zoomable) {
                     ImGui::PopStyleVar();
                     ImGui::PopItemFlag();
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", _u8L("This feature has nothing to frame").c_str());
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", _u8L("This feature has nothing to frame").c_str());
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem(_u8L("Delete").c_str())) push(TreeEvent::Delete, i);
@@ -449,7 +449,7 @@ void DesignRibbonOverlay::render(ImGuiWrapper& imgui, float scale, float inset_l
                         clicked = ImGui::Button(label.c_str());
                     }
                     if (!usable) { ImGui::PopStyleVar(); ImGui::PopItemFlag(); }
-                    if (!usable && ImGui::IsItemHovered()) {
+                    if (!usable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                         const std::string why = !st.why.empty() ? st.why : (v.refusal ? tr_group(v.refusal) : std::string());
                         if (!why.empty()) ImGui::SetTooltip("%s", why.c_str());
                     } else if (usable && ImGui::IsItemHovered()) {
@@ -629,7 +629,7 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
                 if (save_last) save_last(g.name, main->id);
                 if (run) run(*main);
             }
-            if (ImGui::IsItemHovered()) {
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                 if (!usable) {
                     const std::string why = !st.why.empty() ? st.why : (main->refusal ? tr_group(main->refusal) : std::string());
                     if (!why.empty()) ImGui::SetTooltip("%s", why.c_str());
@@ -651,6 +651,12 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
                         if (const ImTextureID tex = ribbon_icon_texture(*v)) { ImGui::Image(tex, ImVec2(16.f * em, 16.f * em)); ImGui::SameLine(); }
                         const bool clicked = ImGui::MenuItem(tr_verb(*v).c_str());
                         if (!vok) { ImGui::PopStyleVar(); ImGui::PopItemFlag(); }
+                        if (!vok && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                            const std::string why = !vs.why.empty() ? vs.why
+                                                    : !v->action ? _u8L("Not in the interface yet")
+                                                    : v->refusal ? tr_group(v->refusal) : std::string();
+                            if (!why.empty()) ImGui::SetTooltip("%s", why.c_str());
+                        }
                         if (clicked && vok) {
                             if (save_last) save_last(g.name, v->id);
                             if (run) run(*v);
@@ -809,7 +815,7 @@ void DesignOfferPopup::render(ImGuiWrapper& imgui, float scale)
             const bool clicked = ImGui::MenuItem(n.label.c_str(), n.shortcut.empty() ? nullptr : n.shortcut.c_str());
             if (!usable) { ImGui::PopStyleVar(); ImGui::PopItemFlag(); }
             // The reason only on hover of a DISABLED item: a tooltip on every row is noise.
-            if (!usable && !n.why.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", n.why.c_str());
+            if (!usable && !n.why.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", n.why.c_str());
             if (clicked && usable && run) { const OfferVerb* v = n.verb; ImGui::CloseCurrentPopup(); run(*v); }
         }
     };
