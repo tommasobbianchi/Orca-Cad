@@ -178,14 +178,15 @@ ta = extras_of(res).get("tips_advice")
 check(isinstance(ta, list) and "compliance" in ta,
       "extras.tips_advice lists the fired advice kinds (%s)" % (ta,))
 
-# text_indent (tip 24): a Text feature (add_text verb) fires the global advice note.
+# text_indent (tip 24): RAISED text fires the global advice note (engraved or not yet extruded text does not).
 call("new_document", discard_changes=True)
 call("extrude_rect", width=40, height=40, distance=20)
-call("add_text", text="Hi", height=6, plane="XY")
+call("plane", type="offset", base=0, offset=20)
+call("add_text", text="Hi", height=6, plane="datum:0", extrude_distance=1.5, boolean="union")
 time.sleep(0.4)
 res = call("analyze_printability", body=0)
 ti = kind_notes(res, "text_indent")
-check(len(ti) >= 1, "a document with a text feature fires text_indent")
+check(len(ti) >= 1, "a document with raised text fires text_indent")
 check(bool(ti) and ti[0].get("at") is None and "tris" not in ti[0], "the text_indent note is pin-less")
 
 print("CHECKS %d FAILED %d" % (_checks, len(fails)))

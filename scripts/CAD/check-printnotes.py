@@ -137,6 +137,7 @@ check(not any(("thinnest" in w or "walls thinner" in w) for w in w8),
 # --- Negative: no notes -> side list empty/hidden ------------------------------------------
 call("new_document", discard_changes=True)
 call("extrude_rect", width=20, height=20, distance=6)
+call("set_variable", name="print_elefant_comp", expr="0.2")   # a plain box still has its elephant-foot note otherwise
 time.sleep(0.4)
 call("ui.click", at=[top["x"], top["y"]])
 time.sleep(0.4)

@@ -108,6 +108,8 @@ check(s0 is not None and s1 is not None and s1 > s0,
       "raised text grows the surface: %.3f -> %.3f" % (s0 or 0, s1 or 0))
 ap = safe_call("analyze_printability", body=0)
 check(ap.get("ok") is True, "analyze_printability still ok on the raised-text plate")
+check(any(n.get("kind") == "text_indent" for n in notes_of(ap)),
+      "raised text gets the text_indent note (notes=%s)" % (notes_of(ap),))
 
 # --- (c) engraved text: subtract, two_sided, on a datum offset from XZ --------------------
 call("new_document", discard_changes=True)
@@ -123,8 +125,8 @@ v1 = body_volume(0)
 check(v0 is not None and v1 is not None and v1 < v0,
       "engraving REMOVES material: volume %.3f -> %.3f" % (v0 or 0, v1 or 0))
 ap = safe_call("analyze_printability", body=0)
-check(any(n.get("kind") == "text_indent" for n in notes_of(ap)),
-      "analyze_printability notes a text_indent note (notes=%s)" % (notes_of(ap),))
+check(ap.get("ok") is True and not any(n.get("kind") == "text_indent" for n in notes_of(ap)),
+      "engraved text is already indented: no text_indent note (notes=%s)" % (notes_of(ap),))
 
 # --- (d) error paths: empty text, height 0, unknown plane --------------------------------
 e = safe_call("add_text", text="")

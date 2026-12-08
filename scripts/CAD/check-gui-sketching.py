@@ -54,7 +54,12 @@ def try_call(method, **params):
 
 
 def describe():
-    return call("sketch_describe")
+    """The sketch, without the origin point every new sketch now starts with: the ladder counts what IT drew."""
+    d = call("sketch_describe")
+    ents = d.get("entities", [])
+    if ents and ents[0].get("type") == "point" and max(abs(v) for v in ents[0].get("p", [1, 1])) < 1e-9:
+        d["entities"] = ents[1:]
+    return d
 
 
 # ---------------------------------------------------------------- the hand (synthetic input)
@@ -277,20 +282,18 @@ def reset_document():
     die("could not empty the feature tree")
 
 
-def enter_sketch(tool_key, plane_px=(913, 359)):
+def enter_sketch(tool_key, plane_px=(915, 560)):
     """Enter a sketch the way the design law says: pick the plane in the viewport, then the tool.
 
     leave_sketch()'s Escapes let go of every pick, so Shift+S finds nothing to sketch on and only
     brings the reference planes up; the click on one opens the session on it and pops the tool
-    offer. A click outside a popup menu only closes it, so the same spot is clicked again, apart:
-    inside the session it is empty canvas, so it selects nothing if the offer is slow to appear.
-    No Escape: with no offer up, Escape in an empty sketch leaves it. The tool letter then arms
+    offer, which Escape closes. The tool letter then arms
     the tool. All of it is real input — nothing here goes through the socket.
     """
     leave_sketch()
     key("shift+s", 0.8)
     click(*plane_px, pause=0.8)   # picks the plane: the session opens and the offer pops...
-    click(*plane_px)              # ...and this closes the offer
+    key("Escape", 0.8)            # ...and Escape closes it (a click beside it does not, with no window manager)
     key("p", 0.6)
     if try_call("sketch_describe") is None:
         shot("/shots/gl-enter-failed.png")

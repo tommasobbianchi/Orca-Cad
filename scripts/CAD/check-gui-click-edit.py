@@ -525,7 +525,7 @@ def enter_sketch(timeout=180):
 # Where the plane label sits in the viewport once Shift+S has brought the planes up. Same
 # constant the gesture ladder uses; it is a label on the 3D view, not a widget, so it moves only
 # if the camera does.
-PLANE_PX = (913, 359)
+PLANE_PX = (915, 560)
 
 # Every coordinate below stays inside 1000..1400 x 500..760 — the box check-gui-sketching.py's
 # calibration probes land four Points in, i.e. the region PROVEN to be live canvas on a 1920x1080

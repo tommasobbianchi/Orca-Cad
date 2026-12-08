@@ -122,7 +122,13 @@ check(kind() != 1, "a window that only covers part of the box takes nothing")
 call("ui.drag", **{"from": [cx + 60, cy + 60], "to": [cx - 60, cy - 60], "mods": ["shift"]})
 check(kind() == 1, "the same box dragged right-to-left (crossing) takes the body")
 call("ui.click", at=[c["width"] - 30, 120])
-call("ui.drag", **{"from": [60, 60], "to": [c["width"] - 8, c["height"] - 8], "mods": ["shift"]})
+# top view: the whole body sits clear of the Design sidebar and toolbar, which swallow a press made on them
+call("screenshot", path="/tmp/ui-pick-1.png", view="top", fit=True)
+time.sleep(0.8)
+o = call("describe_scene")["modeling_origin"]
+xy = [call("ui.worldToScreen", point=[o[0] + x, o[1] + y, o[2] + 10]) for x in (-20, 20) for y in (-20, 20)]
+call("ui.drag", **{"from": [min(p["x"] for p in xy) - 30, max(p["y"] for p in xy) + 30],   # bottom-left to top-right: a window
+                   "to": [max(p["x"] for p in xy) + 30, min(p["y"] for p in xy) - 30], "mods": ["shift"]})
 check(kind() == 1, "a window around the whole body takes it")
 
 # Double-click on a body edge selects its tangent loop (edges that continue it within 2 degrees)

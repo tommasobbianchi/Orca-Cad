@@ -60,6 +60,8 @@ time.sleep(0.5)
 c = call("ui.inspect")["canvas"]
 cx, cy = c["width"] / 2, c["height"] / 2
 base = len(ents())                                               # a new sketch starts with its origin point
+call("ui.click", at=[cx + 300, cy - 200])                         # opening a sketch pops the tool offer: a click closes it
+time.sleep(0.6)
 
 call("ui.key", key="C")                                          # Circle (centre, radius)
 call("ui.drag", **{"from": [cx, cy], "to": [cx + 90, cy], "steps": 6})   # press, drag, release = two points
@@ -103,7 +105,9 @@ if len(L) == 2:
     a, b = dirv(L[0]), dirv(L[1])
     check(abs(a[0] * b[1] - a[1] * b[0]) < 1e-6, "the second line snapped exactly parallel (cross %.2e)" % (a[0] * b[1] - a[1] * b[0]))
 n1 = len(lines())
+call("ui.key", key="I")                                          # Snap to grid: off in a fresh profile
 draw_line([cx - 200, cy + 320], [cx + 0, cy + 235], mods=["ctrl"])
+call("ui.key", key="I")
 L2 = lines()[n1:]
 on_grid = lambda e: all(abs(v - round(v)) < 1e-9 for v in e["p1"])
 if len(L) == 2 and len(L2) == 1:

@@ -50,8 +50,8 @@ time.sleep(1.0)
 call("ui.move", at=[c["width"] / 2, c["height"] / 2]); time.sleep(0.8)
 call("ui.move", at=[c["width"] / 2 + 3, c["height"] / 2]); time.sleep(0.8)
 hits = call("ui.inspect").get("select_panel", {}).get("checks", [])
-check(len(hits) == 4, "the panel shows four switches (faces, edges, vertices, click cycling): %d" % len(hits))
-if len(hits) != 4:
+check(len(hits) == 6, "the panel shows six switches (faces, edges, vertices, click cycling, bed through, print check): %d" % len(hits))
+if len(hits) != 6:
     print("select panel: FAIL"); sys.exit(1)
 
 
