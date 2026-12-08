@@ -619,11 +619,13 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
             }
             const VerbState st     = state ? state(*main) : VerbState{};
             const bool      usable = st.enabled && main->action != nullptr;
-            const std::string label = tr_verb(*main);
+            const bool      assembly = g.name == "Assembly";   // the group's own icon and name; a press lists its tools
+            const std::string label = assembly ? tr_group(g.name.c_str()) : tr_verb(*main);
             if (st.on) ImGui::PushStyleColor(ImGuiCol_Button, style.Colors[ImGuiCol_ButtonActive]);
-            const bool pressed = icon_button(ribbon_icon_texture(*main), label, usable);
+            const bool pressed = icon_button(assembly ? svg_texture("icon:design_assembly", { "design_assembly" }) : ribbon_icon_texture(*main), label, usable);
             if (st.on) ImGui::PopStyleColor();
-            if (pressed) {
+            if (pressed && assembly) ImGui::OpenPopup("##variants");
+            else if (pressed) {
                 if (save_last) save_last(g.name, main->id);
                 if (run) run(*main);
             }
@@ -631,7 +633,7 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
                 if (!usable) {
                     const std::string why = !st.why.empty() ? st.why : (main->refusal ? tr_group(main->refusal) : std::string());
                     if (!why.empty()) ImGui::SetTooltip("%s", why.c_str());
-                } else if (main->hint) ImGui::SetTooltip("%s\n%s", label.c_str(), tr_group(main->hint).c_str());
+                } else if (main->hint && !assembly) ImGui::SetTooltip("%s\n%s", label.c_str(), tr_group(main->hint).c_str());
                 else                   ImGui::SetTooltip("%s", label.c_str());
             }
             if (g.verbs.size() > 1) {

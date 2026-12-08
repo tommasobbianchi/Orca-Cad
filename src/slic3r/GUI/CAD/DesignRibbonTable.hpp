@@ -29,6 +29,9 @@ struct RibbonTab {
     std::vector<RibbonGroup> groups;
 };
 
+// Row 5 holds Transform / Mate / Align outside a sketch (the assembly tools) and move / rotate / scale inside one.
+inline const char* offer_row_name(int row, bool sketching) { return row == 5 && !sketching ? L("Assembly") : kOfferRowNames[row]; }
+
 namespace ribbon_detail {
 struct Place { const char* verb; int tab; const char* group; };
 // tab: 0 Solid, 1 Surface, 3 Tools (2 = Sketch is derived from the sketch-mode verbs).

@@ -528,3 +528,20 @@ TEST_CASE("A typed value replaces a circle's size stored on its centre, it does 
         CHECK(tool.solve_ok());
     }
 }
+
+TEST_CASE("The assembly tools are offered on empty canvas, a face and a body", "[Ribbon]")
+{
+    using namespace Slic3r::GUI;
+    CHECK(std::string(offer_row_name(5, false)) == "Assembly");
+    CHECK(std::string(offer_row_name(5, true)) == "Transform");
+    int seen = 0;
+    for (int i = 0; i < kOfferVerbCount; ++i) {
+        const OfferVerb& v = kOfferVerbs[i];
+        if (v.row != 5 || v.sketch_mode) continue;
+        ++seen;
+        INFO(v.id);
+        for (OfferSel s : { OfferSel::None, OfferSel::FacePlanar, OfferSel::BodySolid })
+            CHECK((v.accepts & offer_bit(s)) != 0);
+    }
+    CHECK(seen == 3);   // Transform, Mate, Align
+}

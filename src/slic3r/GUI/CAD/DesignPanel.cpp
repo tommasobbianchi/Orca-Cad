@@ -7931,6 +7931,7 @@ bool DesignPanel::open_imgui_offer(const wxPoint& screen_pos)
     auto item = [&](const OfferVerb& v, bool enabled, const std::string& why) {
         OfferNode n;
         n.label = name_of(v); n.shortcut = v.key ? v.key : ""; n.enabled = enabled; n.why = why; n.verb = &v;
+        if (!n.enabled && n.why.empty() && !v.action) n.why = _u8L("Not in the interface yet");
         return n;
     };
 
@@ -7958,7 +7959,7 @@ bool DesignPanel::open_imgui_offer(const wxPoint& screen_pos)
             }
             continue;
         }
-        const std::string fam = tr(kOfferRowNames[row]);
+        const std::string fam = tr(offer_row_name(row, sketching));
         OfferNode node;
         node.label = fam;
         node.separator_before = flat_items;
@@ -8110,7 +8111,7 @@ void DesignPanel::show_offer_menu(const wxPoint& screen_pos)
             menu.AppendSeparator();                     // between the flat items and the families
             flat_items = false;
         }
-        const wxString fam = tr(kOfferRowNames[row]);
+        const wxString fam = tr(offer_row_name(row, sketching));
 
         if (live.empty()) {
             // DISABLED IN PLACE, with the reason. This is the row that makes the list worth

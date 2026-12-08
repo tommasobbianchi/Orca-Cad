@@ -833,7 +833,9 @@
         "face_other",
         "edge_str",
         "edge_circ",
-        "vertex"
+        "vertex",
+        "none",
+        "bodies_2"
       ],
       "needs": {
         "bodies": 1
@@ -854,7 +856,12 @@
       "accepts": [
         "coordsys",
         "bodies_2",
-        "face_planar"
+        "face_planar",
+        "none",
+        "face_cyl",
+        "face_other",
+        "body_solid",
+        "body_sheet"
       ],
       "needs": {
         "bodies": 2
@@ -873,7 +880,13 @@
       "feature": "Transform",
       "mcp": "transform",
       "accepts": [
-        "face_planar"
+        "face_planar",
+        "none",
+        "face_cyl",
+        "face_other",
+        "body_solid",
+        "body_sheet",
+        "bodies_2"
       ],
       "needs": {
         "bodies": 1
