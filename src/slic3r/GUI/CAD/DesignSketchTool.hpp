@@ -816,6 +816,7 @@ public:
     // request_exit() declined to leave because the session holds geometry. The panel owns the
     // status line, so the tool reports through this instead of writing text itself.
     std::function<void()> on_exit_refused;
+    std::function<void()> on_fit_view;   // double-click on empty space; the canvas knows what the sidebar covers
     // The two inner Esc levels, callable on their own so the panel can route one press to one
     // level (see DesignInteraction.hpp). Each returns whether it had anything to unwind.
     bool abort_gesture();   // CadLevel::Gesture — drop the entity being drawn
@@ -1523,7 +1524,7 @@ private:
     // Left-drag rubber band: sweep a rectangle over the plate to take a whole body. While
     // Preferences give left-drag to the camera it takes Shift+left-drag, as in Prepare.
     GLSelectionRectangle m_rubber;
-    void pick_bodies_in_rectangle();       // resolve the swept rectangle -> whole-body selection
+    void pick_bodies_in_rectangle(GLCanvas3D& canvas);   // resolve the swept rectangle -> whole-body selection
     bool on_mouse_impl(wxMouseEvent& evt, GLCanvas3D& canvas);   // the body; on_mouse wraps it
     // Nearest stroke + enclosing region of ONE committed sketch. Shared by the click and
     // double-click paths so they cannot disagree about what is under the pointer.

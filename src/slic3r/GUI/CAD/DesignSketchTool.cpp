@@ -4786,10 +4786,9 @@ static void dp_pick_trace(const char* fmt, ...)
 // and the body with the most samples inside wins because the selection callback downstream
 // carries exactly one body.
 //
-// ponytail: crossing over a triangle sample set. A rectangle small enough to sit entirely
-// inside one flat triangle selects nothing — drag a bigger one, or click. Real multi-body
+// ponytail: crossing over a triangle sample set, plus the ray under the middle of the band. Real multi-body
 // selection (and the homogeneous-set rule that goes with it) is 9xw.
-void DesignSketchTool::pick_bodies_in_rectangle()
+void DesignSketchTool::pick_bodies_in_rectangle(GLCanvas3D& canvas)
 {
     if (m_solid_mesh == nullptr || m_solid_tri_body == nullptr || m_solid_bodies == nullptr)
         return;
@@ -4823,6 +4822,10 @@ void DesignSketchTool::pick_bodies_in_rectangle()
     int best = -1, best_n = 0;
     for (int b = 0; b < int(hits.size()); ++b)
         if (hits[b] > best_n && (!window || hits[b] == total[b])) { best_n = hits[b]; best = b; }
+    // A band lying inside one flat face has no sample in it, yet it touches that body: take what is under its middle.
+    SolidPick middle;
+    if (!window && best < 0 && resolve_solid_pick(canvas, (m_pick_press_x + m_pick_cur_x) / 2, (m_pick_press_y + m_pick_cur_y) / 2, middle))
+        best = middle.body;
 
     if (best < 0) clear_solid_selection();        // swept empty space -> drop the selection
     else          select_body(best);
@@ -4842,30 +4845,52 @@ bool DesignSketchTool::resolve_solid_pick(GLCanvas3D& canvas, int mx, int my, So
                       (const void*) m_solid_bodies, (const void*) m_solid_mesh);
         return false;
     }
-    const Linef3 r = canvas.mouse_ray(Point(mx, my));
-    const Vec3d ro = r.a, rd = r.b - r.a;
-
     // 1) nearest solid face under the cursor (ray vs display-mesh triangles). Resolve WHICH
     //    body and which face-within-that-body via the per-triangle (tri_body, tri_face) tags.
     const indexed_triangle_set& its = m_solid_mesh->its;
     int best_face = -1, best_body = -1; double best_t = 1e30;
-    for (size_t i = 0; i < its.indices.size(); ++i) {
-        const auto& idx = its.indices[i];
-        const Vec3d v0 = its.vertices[idx(0)].cast<double>();
-        const Vec3d v1 = its.vertices[idx(1)].cast<double>();
-        const Vec3d v2 = its.vertices[idx(2)].cast<double>();
-        double t;
-        if (ray_triangle(ro, rd, v0, v1, v2, t) && t < best_t) {
-            const int cand_body = (m_solid_tri_body && i < m_solid_tri_body->size()) ? (*m_solid_tri_body)[i] : -1;
-            if (!body_pickable(cand_body)) continue;   // hidden bodies don't catch clicks
-            best_t = t;
-            best_face = (m_solid_tri_face && i < m_solid_tri_face->size()) ? (*m_solid_tri_face)[i] : -1;
-            best_body = cand_body;
+    auto cast = [&](int px, int py) {
+        const Linef3 r = canvas.mouse_ray(Point(px, py));
+        const Vec3d ro = r.a, rd = r.b - r.a;
+        best_face = best_body = -1; best_t = 1e30;
+        for (size_t i = 0; i < its.indices.size(); ++i) {
+            const auto& idx = its.indices[i];
+            const Vec3d v0 = its.vertices[idx(0)].cast<double>();
+            const Vec3d v1 = its.vertices[idx(1)].cast<double>();
+            const Vec3d v2 = its.vertices[idx(2)].cast<double>();
+            double t;
+            if (ray_triangle(ro, rd, v0, v1, v2, t) && t < best_t) {
+                const int cand_body = (m_solid_tri_body && i < m_solid_tri_body->size()) ? (*m_solid_tri_body)[i] : -1;
+                if (!body_pickable(cand_body)) continue;   // hidden bodies don't catch clicks
+                best_t = t;
+                best_face = (m_solid_tri_face && i < m_solid_tri_face->size()) ? (*m_solid_tri_face)[i] : -1;
+                best_body = cand_body;
+            }
         }
+        return best_face >= 0 && best_body >= 0 && best_body < int(m_solid_bodies->size());
+    };
+    bool hit = cast(mx, my);
+    // An edge on the silhouette has a face on one side only. The ray a pixel outside it hits nothing, so the edge and
+    // vertex tolerances below would work from inside alone: look for the face just beside the cursor and test against it.
+    const bool outside = !hit;
+    bool near_model = false;
+    if (outside) {   // those extra rays only near the model on screen: this runs on every motion event
+        const BoundingBoxf3 bb = m_solid_mesh->bounding_box();
+        wxRect on_screen;
+        for (int k = 0; k < 8; ++k) {
+            const wxPoint s = world_to_screen_px(wxGetApp().plater()->get_camera(),
+                Vec3d(k & 1 ? bb.max.x() : bb.min.x(), k & 2 ? bb.max.y() : bb.min.y(), k & 4 ? bb.max.z() : bb.min.z()));
+            on_screen = k == 0 ? wxRect(s, wxSize(1, 1)) : on_screen.Union(wxRect(s, wxSize(1, 1)));
+        }
+        near_model = on_screen.Inflate(8).Contains(mx, my);
     }
-    dp_pick_trace("ray tris=%zu -> body=%d face=%d t=%.3f", its.indices.size(),
-                  best_body, best_face, best_t);
-    if (best_face < 0 || best_body < 0 || best_body >= int(m_solid_bodies->size()))
+    for (int d : {2, 8})
+        if (near_model)
+        for (int k = 0; k < 9 && !hit; ++k)
+            if (k != 4) hit = cast(mx + (k % 3 - 1) * d, my + (k / 3 - 1) * d);
+    dp_pick_trace("ray tris=%zu -> body=%d face=%d t=%.3f outside=%d", its.indices.size(),
+                  best_body, best_face, best_t, int(outside));
+    if (!hit)
         return false;   // missed the solid
 
     // ---- one click, one deterministic result ---------------------------------------------
@@ -4956,7 +4981,7 @@ bool DesignSketchTool::resolve_solid_pick(GLCanvas3D& canvas, int mx, int my, So
             out.edge     = GeometryEngine::edge_index_of(bshape, ed_edge);
             out.edge_pts = std::move(ed_pts);
             out.kind     = SolidSel::Edge;
-        } else if (m_pick_filter.face) {
+        } else if (m_pick_filter.face && !outside) {
             out.kind = SolidSel::Face;
         } else {
             out = SolidPick{};   // the only thing here is a kind the filter turned off
@@ -12438,7 +12463,10 @@ bool DesignSketchTool::on_mouse_impl(wxMouseEvent& evt, GLCanvas3D& canvas)
                 on_display_sketch_activated(target);
                 return true;
             }
-            canvas.zoom_to_volumes();
+            if (on_fit_view)
+                on_fit_view();
+            else
+                canvas.zoom_to_volumes();
             return true;
         }
         // Move-body gizmo (M5): three world-axis arrows on the selected body. Drag an arrow to
@@ -12765,7 +12793,7 @@ bool DesignSketchTool::on_mouse_impl(wxMouseEvent& evt, GLCanvas3D& canvas)
         // rectangle that follows the cursor with no button held.
         if (m_rubber.is_dragging() && !evt.LeftIsDown()) {
             m_pick_pending = false;
-            if (evt.LeftUp()) pick_bodies_in_rectangle();   // a release elsewhere selects nothing
+            if (evt.LeftUp()) pick_bodies_in_rectangle(canvas);   // a release elsewhere selects nothing
             m_rubber.stop_dragging();
             return evt.LeftUp();
         }

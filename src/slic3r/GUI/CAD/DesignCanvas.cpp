@@ -117,6 +117,7 @@ DesignCanvas::DesignCanvas(wxWindow* parent)
         g_design_bed_see_through = get("design_bed_see_through", false);
         m_print_check_on = get("design_print_check", true);
     }
+    m_sketch_tool.on_fit_view = [this] { fit_view(); };
     m_sketch_tool.on_commit = [this](const SketchProfile& prof, const SketchPlane& pl) {
         if (m_on_sketch_commit) m_on_sketch_commit(prof, pl);
         if (m_canvas) m_canvas->set_as_dirty();
@@ -618,10 +619,39 @@ void DesignCanvas::clear_preview()
 
 wxWindow* DesignCanvas::input_window() const { return m_canvas_widget; }
 
+float DesignCanvas::covered_right(int width) const
+{
+    return m_select_left > 0.5f * width ? width - m_select_left : 0.f;   // dragged into the left half it is no right edge
+}
+
+void DesignCanvas::fit_uncovered(const BoundingBoxf3& box, const std::function<void()>& fit)
+{
+    Camera& camera = wxGetApp().plater()->get_camera();
+    fit();
+    const std::array<int, 4> vp = camera.get_viewport();
+    const int left = int(covered_left()), right = int(covered_right(vp[2]));
+    if (!box.defined || left + right <= 0 || left + right >= vp[2] / 2)   // nothing covered, or so much that fitting between is useless
+        return;
+    bool clear = true;   // a fit on the whole canvas that stays out from under the panels is kept as it is
+    for (int k = 0; k < 8; ++k) {
+        const Vec3d v = camera.get_view_matrix() * Vec3d(k & 1 ? box.max.x() : box.min.x(), k & 2 ? box.max.y() : box.min.y(),
+                                                         k & 4 ? box.max.z() : box.min.z());
+        const double px = camera.get_zoom() * (camera.get_type() == Camera::EType::Perspective ? camera.get_distance() / -v.z() : 1.0);
+        const double x  = 0.5 * vp[2] + v.x() * px;
+        clear = clear && x >= left && x <= vp[2] - right;
+    }
+    if (clear)
+        return;
+    camera.set_viewport(0, 0, vp[2] - left - right, vp[3]);
+    fit();
+    camera.set_viewport(0, 0, vp[2], vp[3]);
+    camera.set_target(camera.get_target() - camera.get_dir_right() * (0.5 * (left - right) / camera.get_zoom()));
+}
+
 void DesignCanvas::fit_view()
 {
     if (m_canvas && !m_model.objects.empty()) {
-        m_canvas->zoom_to_volumes();
+        fit_uncovered(m_canvas->volumes_bounding_box(), [this] { m_canvas->zoom_to_volumes(); });
         m_canvas->set_as_dirty();
         if (m_canvas_widget)
             m_canvas_widget->Refresh();
@@ -633,7 +663,7 @@ bool DesignCanvas::zoom_to_box(BoundingBoxf3 box)
     if (m_canvas == nullptr || !box.defined)
         return false;
     DesignSketchTool::pad_box(box);
-    m_canvas->zoom_to_box(box);
+    fit_uncovered(box, [this, &box] { m_canvas->zoom_to_box(box); });
     request_repaint();
     return true;
 }
@@ -645,7 +675,7 @@ void DesignCanvas::set_view(const std::string& view_name)
             select_iso_view(wxGetApp().plater()->get_camera());   // the Design camera while the tab is shown
         else
             m_canvas->select_view(view_name);
-        m_canvas->zoom_to_volumes();
+        fit_uncovered(m_canvas->volumes_bounding_box(), [this] { m_canvas->zoom_to_volumes(); });
         m_canvas->set_as_dirty();
         if (m_canvas_widget)
             m_canvas_widget->Refresh();
@@ -1490,6 +1520,7 @@ void DesignCanvas::set_status_text(const wxString& text, const wxColour& colour)
 void DesignCanvas::render_select_panel(float top)
 {
     m_select_hits.clear();
+    m_select_left = 0.f;
     if (m_sketch_tool.is_active() || m_canvas == nullptr) return;
     ImGuiWrapper& imgui = *wxGetApp().imgui();
     const ImVec2  ds    = ImGui::GetIO().DisplaySize;
@@ -1526,6 +1557,7 @@ void DesignCanvas::render_select_panel(float top)
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", _u8L("Off: the bed lies behind every body. On: it is a translucent surface, and the part of a body below it is seen through it.").c_str());
     bool print_check = m_print_check_on;
     box(_u8L("Print check"), print_check);
+    m_select_left = ImGui::GetWindowPos().x;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", _u8L("On: pins, red tint and the Print check list show the printability notes. Off: hidden, and the check does not run.").c_str());
     imgui.end();
     ImGuiWrapper::pop_common_window_style();

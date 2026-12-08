@@ -68,6 +68,9 @@ public:
     void clear_preview();
 
     void fit_view();
+    // Left edge of the canvas that the sidebar covers, in screen px.
+    float covered_left() const { return m_sidebar_on ? m_sidebar.drawn_width() : 0.f; }
+    float covered_right(int width) const;   // the same for the Select panel at the right edge
     wxWindow* input_window() const;   // the GL widget that real mouse and keyboard events reach (MCP ui.* posts there)
     void set_view(const std::string& view_name);
     // Frame `box` along the current view direction, as the canvas's Fit button frames a selection.
@@ -524,6 +527,8 @@ private:
     // set_solid_pick so reload()/body_color() can read each body's colour override.
     const std::vector<CadBody>* m_color_bodies{nullptr};
 
+    // Run a camera fit; if `box` then lies under a panel, run it again for the canvas between the panels.
+    void fit_uncovered(const BoundingBoxf3& box, const std::function<void()>& fit);
     DesignSketchTool m_sketch_tool;
 
     // Section view: whether a horizontal clip is currently applied (guards Alt+Wheel). The cut
@@ -557,6 +562,7 @@ private:
     bool                m_ribbon_on{false};
     DesignTreeOverlay m_tree_overlay;
     std::vector<std::pair<float, float>> m_select_hits;
+    float m_select_left{0.f};
     bool              m_tree_overlay_on{false};
     std::string   m_hud_last;
     wxString      m_status_hud_last;

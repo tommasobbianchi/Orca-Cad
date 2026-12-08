@@ -6212,6 +6212,10 @@ json ui_inspect(DesignPanel* panel)
     if (in) {
         const wxSize sz = in->GetClientSize();
         out["canvas"] = {{"width", sz.x}, {"height", sz.y}, {"shown", in->IsShownOnScreen()}};
+        if (v) {
+            out["canvas"]["covered_left"]  = v->covered_left();
+            out["canvas"]["covered_right"] = v->covered_right(sz.x);
+        }
     }
     return out;
 }
