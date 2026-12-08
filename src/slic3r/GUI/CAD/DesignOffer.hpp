@@ -240,6 +240,12 @@ static const OfferVerb kOfferVerbs[] = {
     {"con_distancey", L_CONTEXT("Vertical distance", "Design"), 6, nullptr, "con:DistanceY", nullptr, 0x000f0000u, 0, 0, false, true, L("Constrain"), "design_c_dist_y", L("Fix the vertical distance between two points")},
     {"sk_dim_names", L_CONTEXT("Dimension names", "Design"), 6, "J", "key:J", nullptr, 0x000f8000u, 0, 0, false, true, L("Constrain"), nullptr, L("Show the variable behind each dimension instead of its value, and back")},
     {"sk_grid_magnet", L_CONTEXT("Snap to grid", "Design"), 6, "I", "key:I", nullptr, 0x000f8000u, 0, 0, false, true, nullptr, nullptr, L("Magnet: pull the points you draw onto the grid, or let them move freely")},
+    {"hide_body", L_CONTEXT("Hide / Show body", "Design"), 8, nullptr, "btn:hide_body", L("Select a body to hide or show it"), 0x00000180u, 1, 0, false, false, nullptr, "design_eye", L("Hide the body in the view, or show it again; the solid stays in the document")},
+    {"isolate_body", L_CONTEXT("Isolate body", "Design"), 8, nullptr, "btn:isolate_body", L("Select a body to isolate it"), 0x00000180u, 2, 0, false, false, nullptr, "design_eye_off", L("Hide every other body so this one stands alone")},
+    {"show_all", L_CONTEXT("Show all bodies", "Design"), 8, nullptr, "btn:show_all", L("Nothing to show yet"), 0x00000001u, 1, 0, false, false, nullptr, "design_eye", L("Show every body that is hidden")},
+    {"fit_all", L_CONTEXT("Fit view", "Design"), 8, nullptr, "btn:fit_all", L("Nothing to frame yet"), 0x00000001u, 1, 0, false, false, nullptr, "design_zoom", L("Frame every body, keeping the view direction")},
+    {"paste", L_CONTEXT("Paste", "Design"), 8, "Ctrl+V", "btn:paste", L("Nothing copied yet"), 0x00000001u, 0, 0, false, false, nullptr, "design_pattern", L("Paste the copied features after the current history position")},
+    {"sk_finish", L_CONTEXT("Finish sketch", "Design"), 8, nullptr, "btn:sk_finish", nullptr, 0x000f8000u, 0, 0, false, true, nullptr, "design_check", L("Keep the sketch and leave sketch mode (the ribbon Confirm)")},
 };
 static const int kOfferVerbCount = int(sizeof(kOfferVerbs) / sizeof(kOfferVerbs[0]));
 
