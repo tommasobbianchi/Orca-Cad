@@ -42,6 +42,7 @@ rc=0
 python3 "$HERE/gen.py" --sock "$SOCK1" || rc=1
 python3 "$HERE/proof.py" "$SOCK1" || rc=1
 python3 "$HERE/proof.py" --coverage || rc=1
+python3 "$HERE/../check-push-pull.py" "$SOCK1" || rc=1
 kill -0 $APP1 2>/dev/null || { echo "FAIL the app died during the proof"; tail -20 "$APPLOG"; rc=1; }
 kill $APP1 2>/dev/null
 # Parametric follow (a variable typed into a sketch dimension keeps driving the body) on a FRESH second app: it

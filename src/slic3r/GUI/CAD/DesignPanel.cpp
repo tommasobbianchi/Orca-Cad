@@ -11169,6 +11169,7 @@ void DesignPanel::load_feature_into_dialog(const CadFeature& f)
     case CadFeatureType::Extrude:
         m_distance->SetValue(f.distance);
         m_mode->SetSelection(static_cast<int>(f.mode)); // New=0,Add=1,Cut=2,Intersect=3
+        m_pp_mode = -1;
         m_extrude_end->SetSelection(static_cast<int>(f.extrude_end));
         m_distance2->SetValue(f.distance2);
         m_taper->SetValue(f.taper_deg);
@@ -12555,6 +12556,7 @@ bool DesignPanel::mcp_card_set(const std::string& key, double v)
     if (key == "law")             { if (!combo(m_dressup_law)) return false; m_dressup_size2->Enable(int(v) == 1); refresh_preview(); return true; }
     if (key == "dressup_type")    { if (!combo(m_dressup_type)) return false; refresh_preview(); return true; }
     if (key == "distance")        return spin(m_distance);
+    if (key == "extrude_mode")    { if (!combo(m_mode)) return false; refresh_preview(); return true; }
     if (key == "bool_clearance")  return spin(m_bool_clearance);
     if (key == "mate_a")          { if (!combo(m_mate_cs_a)) return false; refresh_preview(); return true; }
     if (key == "mate_b")          { if (!combo(m_mate_cs_b)) return false; refresh_preview(); return true; }
@@ -13252,7 +13254,6 @@ void DesignPanel::update_extrude_gizmo()
             plane = SketchPlane::from_face(srcf);
             Vec3d c = GeometryEngine::face_centroid_world(srcf);
             Vec3d n = GeometryEngine::face_normal_world(srcf);
-            if (srcf.Orientation() == TopAbs_REVERSED) n = -n;   // outward, matches the kernel push
             sync_body_xform();
             if (b < int(m_body_xform.size())) { c = m_body_xform[b] * c; n = m_body_xform[b].linear() * n; }
             plane.origin = c;
@@ -14068,6 +14069,33 @@ bool DesignPanel::show_mate_ghost(int kind, int cs_a, int cs_b,
     return true;
 }
 
+// Push/pull: the number and Result always say the same thing as the arrow and the preview. Out joins, in cuts. Choosing
+// Result turns the number round; changing the number's sign changes Result. A Cut that reaches material on the outward side
+// is a real request and stays. Join/Cut and a blind depth only.
+void DesignPanel::sync_push_pull()
+{
+    const CadFeature c = build_candidate(Tool::Extrude);
+    const int    mode = m_mode->GetSelection();
+    const bool   chose = m_pp_mode >= 0 && mode != m_pp_mode;
+    const double out  = c.flip ? -c.distance : c.distance;
+    m_pp_mode = mode;
+    if (c.extrude_src_face < 0 || c.extrude_end != ExtrudeEnd::Blind || (mode != 1 && mode != 2)) return;
+    auto builds = [this](const CadFeature& f) {
+        if (m_edit_index >= 0) { CadDocument tmp = m_doc; return tmp.replace_feature(m_edit_index, f); }
+        TriangleMesh mesh; std::vector<TriangleMesh> meshes; std::string err;
+        return m_doc.preview(f, mesh, meshes, err);
+    };
+    if (chose) {
+        CadFeature turned = c;
+        turned.distance = -c.distance;
+        if ((mode == 1 && out < 0) || (mode == 2 && out > 0 && !builds(c) && builds(turned))) m_distance->SetValue(turned.distance);
+    } else if (mode == 1 && out < 0) {
+        m_mode->SetSelection(m_pp_mode = 2);
+    } else if (mode == 2 && out > 0 && !builds(c)) {
+        m_mode->SetSelection(m_pp_mode = 1);
+    }
+}
+
 void DesignPanel::refresh_preview()
 {
     if (m_active == Tool::None) { m_viewport->clear_preview(); return; }
@@ -14146,6 +14174,7 @@ void DesignPanel::refresh_preview()
     // far from the sketch. resize() drops entries beyond the current body count.
     sync_body_xform();
 
+    if (m_active == Tool::Extrude) sync_push_pull();
     CadFeature   cand = build_candidate(m_active);
     TriangleMesh mesh;
     std::string  err;
@@ -14191,8 +14220,11 @@ void DesignPanel::refresh_preview()
     // preview (hide the base bodies) so the user sees the finished shape, not the old solid
     // doubled with the ghost. A hole's cut lies inside the old solid, so without this the body
     // would hide it entirely. Before a valid pick the body stays visible so it can be picked.
+    // A face pushed inwards is the same case as a hole: the result lies inside the old solid.
+    const bool push_in = m_active == Tool::Extrude && cand.extrude_src_face >= 0
+                         && (cand.mode == BooleanMode::Cut || (cand.mode == BooleanMode::Add && (cand.flip ? -cand.distance : cand.distance) < 0));
     m_viewport->set_body_hidden((m_active == Tool::Dressup || m_active == Tool::Draft ||
-                                 m_active == Tool::Hole || m_active == Tool::TieRod) && ok);
+                                 m_active == Tool::Hole || m_active == Tool::TieRod || push_in) && ok);
     if (ok && tie_pause)
         m_viewport->set_preview_hardware(hardware);
     m_status->Refresh();
@@ -14435,6 +14467,7 @@ void DesignPanel::open_tool(Tool t)
         // never silently fused into something they do not touch. Engraving art onto a face
         // still defaults to Cut. (Edit-mode keeps the feature's stored mode, set below.)
         m_extrude_auto_body = -1;
+        m_pp_mode = -1;
         if (m_edit_index < 0) {
             const bool on_face_import =
                 m_extrude_sketch_ref >= 0 && m_extrude_sketch_ref < int(m_doc.features.size())

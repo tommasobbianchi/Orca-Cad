@@ -227,6 +227,8 @@ private:
     void on_shape_changed();
     void on_add_sketch();
     std::string feature_name(const wxString& kind) const;
+    void sync_push_pull();     // face push/pull: sign of the distance and Result agree
+    int  m_pp_mode{-1};        // Result as last seen by it; -1 = the card was just filled
     void on_add_extrude();
     void on_add_dressup();
     void on_add_hole();
