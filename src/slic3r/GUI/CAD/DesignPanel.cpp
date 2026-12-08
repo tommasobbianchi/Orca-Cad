@@ -13797,6 +13797,7 @@ DesignRibbonOverlay::VerbState DesignPanel::verb_state(const OfferVerb& v) const
                  && v.need_sketches <= sketches && (!v.need_sheet || sheet)));
     if (!st.enabled && v.sketch_mode != sketching)
         st.why = std::string(sketching ? _u8L("Finish the sketch first") : _u8L("Open a sketch first"));
+    st.on = m_grid_magnet && std::strcmp(v.id, "sk_grid_magnet") == 0;
     return st;
 }
 

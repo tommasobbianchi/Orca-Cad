@@ -620,7 +620,10 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
             const VerbState st     = state ? state(*main) : VerbState{};
             const bool      usable = st.enabled && main->action != nullptr;
             const std::string label = tr_verb(*main);
-            if (icon_button(ribbon_icon_texture(*main), label, usable)) {
+            if (st.on) ImGui::PushStyleColor(ImGuiCol_Button, style.Colors[ImGuiCol_ButtonActive]);
+            const bool pressed = icon_button(ribbon_icon_texture(*main), label, usable);
+            if (st.on) ImGui::PopStyleColor();
+            if (pressed) {
                 if (save_last) save_last(g.name, main->id);
                 if (run) run(*main);
             }

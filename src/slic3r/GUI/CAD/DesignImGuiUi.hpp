@@ -86,7 +86,7 @@ private:
 class DesignRibbonOverlay
 {
 public:
-    struct VerbState { bool enabled{true}; std::string why; };
+    struct VerbState { bool enabled{true}; std::string why; bool on{false}; };   // on: a toggle that stays pressed
     std::function<VerbState(const OfferVerb&)>                    state;
     std::function<void(const OfferVerb&)>                         run;
     std::function<bool()>                                         sketching;   // live sketch mode: show the Sketch tab
