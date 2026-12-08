@@ -14,6 +14,7 @@ Optional: def check(app, before, after) -> str | None   # tool-specific outcome,
           def observe(app) -> list of number lists         # what the tool makes that is no solid (compared like bodies)
 
 A tool used inside a sketch sets SKETCH = True: see prove_sketch for its contract and invariants.
+A tool that only changes what is displayed (visibility, camera) sets VIEW = True: see prove_view.
 
 The invariants (no expected numbers needed):
     builds     the tool adds a feature, no document error, and changes the model
@@ -221,7 +222,35 @@ def prove_sketch(app, case):
     return done
 
 
+def prove_view(app, case):
+    """A display-only tool.  VIEW = True; fixture(app); apply(app); shows(app) -> what is on screen; check(before, after).
+        acts       what is on screen changes the way check() says
+        untouched  features, bodies, document error and the undo history are exactly as before
+        again      the same use from the same start gives the same screen"""
+    def run():
+        app.new()
+        case.fixture(app)
+        seen = case.shows(app)
+        doc, depth = app.measure(), app.call("inspect_design")["undo_depth"]
+        case.apply(app)
+        after = case.shows(app)
+        now = app.measure()
+        need(now == doc, "untouched: the document changed, %s -> %s" % (short(doc), short(now)))
+        need(app.call("inspect_design")["undo_depth"] == depth, "untouched: the tool left an undo step")
+        return seen, after
+
+    before, after = run()
+    need(before != after, "acts: nothing on screen changed (%s)" % (after,))
+    why = case.check(before, after)
+    need(not why, "acts: %s" % why)
+    need(run()[1] == after, "again: a second run shows something else")
+    return ["acts", "untouched", "again"]
+
+
 def prove(app, case, w1=60, w2=90):
+    if getattr(case, "VIEW", False):
+        app.observe = None
+        return prove_view(app, case)
     if getattr(case, "SKETCH", False):
         app.observe = None
         return prove_sketch(app, case)
