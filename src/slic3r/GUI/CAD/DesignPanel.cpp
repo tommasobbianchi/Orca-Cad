@@ -9120,6 +9120,8 @@ bool DesignPanel::mcp_body_visible(int b, bool visible)
     if (m_viewport != nullptr) {
         feed_bodies();
         m_viewport->set_solid_pick(&m_doc.bodies, &m_disp_pick_mesh, &m_doc.display_tri_face, &m_doc.display_tri_body, &m_body_visible, &m_body_xform);
+        // set_solid_pick emptied the viewport's selection: forget ours too, or a hidden body stays "selected" and no click clears it.
+        if (m_active == Tool::None) drop_solid_pick();
     }
     refresh_tree();
     return true;
