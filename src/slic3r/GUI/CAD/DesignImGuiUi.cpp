@@ -561,16 +561,24 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
     const float       first_limit = win_w - 2.f * pad - (right_w > 0.f ? right_w + 12.f * em : 0.f);
     const float       next_limit  = win_w - 2.f * pad;
 
-    // Left side: the document actions, then the toolbox. Items run along a line and wrap to the next one when the canvas is
-    // too narrow for them all (the first line stops short of the right side).
+    // Left side: the document actions, then the toolbox. When the canvas is too narrow for them all on one line, the whole
+    // sketch toolbar starts the second one (the first line stops short of the right side); only a line that is still too long
+    // wraps button by button. Confirm / Cancel are counted even while hidden, so entering a tool does not move the rows.
+    const float sketch_sep = 8.f * em + ImGui::CalcTextSize("|").x;
+    float one_line = float(docs.size()) * (btn_w + style.ItemSpacing.x);
+    for (size_t ti = 0; ti < 3 && ti < m_tabs.size(); ++ti)
+        for (size_t gi = 0; gi < m_tabs[ti].groups.size(); ++gi)
+            one_line += btn_w + (m_tabs[ti].groups[gi].verbs.size() > 1 ? arr_w : 0.f) + (gi == 0 ? sketch_sep : 0.f) + style.ItemSpacing.x;
+    const float right_max = commit_w + (commit_w > 0.f ? 10.f * em : 0.f) + conf_w + 6.f * em + canc_w;
+    const bool  split     = one_line > win_w - 2.f * pad - right_max - 12.f * em;
     float cur_x = 0.f;
     int   line = 0;
     bool  line_start = true;
-    auto begin_item = [&](float w, bool with_sep) {
+    auto begin_item = [&](float w, bool with_sep, bool new_line) {
         const float gap   = style.ItemSpacing.x;
         const float sep_w = with_sep ? 8.f * em + ImGui::CalcTextSize("|").x : 0.f;
         const float limit = line == 0 ? first_limit : next_limit;
-        if (!line_start && cur_x + gap + sep_w + w > limit) { ++line; cur_x = 0.f; line_start = true; with_sep = false; }   // wrap
+        if (!line_start && (new_line || cur_x + gap + sep_w + w > limit)) { ++line; cur_x = 0.f; line_start = true; with_sep = false; }   // wrap
         if (!line_start) {
             if (with_sep) {
                 ImGui::SameLine(0.f, 4.f * em); ImGui::TextDisabled("|"); ImGui::SameLine(0.f, 4.f * em);
@@ -586,7 +594,7 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
 
     for (size_t i = 0; i < docs.size(); ++i) {
         const Doc& d = docs[i];
-        begin_item(btn_w, false);
+        begin_item(btn_w, false, false);
         ImGui::PushID(int(i));
         const bool on = d.checked && d.checked();
         if (on) ImGui::PushStyleColor(ImGuiCol_Button, style.Colors[ImGuiCol_ButtonActive]);   // a toggle that is on stays pressed
@@ -602,7 +610,7 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
         const RibbonTab& t = m_tabs[ti];
         for (size_t gi = 0; gi < t.groups.size(); ++gi) {
             const RibbonGroup& g = t.groups[gi];
-            begin_item(btn_w + (g.verbs.size() > 1 ? arr_w : 0.f), gi == 0 && any_tab);
+            begin_item(btn_w + (g.verbs.size() > 1 ? arr_w : 0.f), gi == 0 && any_tab, split && ti == 2 && gi == 0);
             ImGui::PushID(int(ti * 100 + gi));
             const OfferVerb* main = g.verbs.front();   // the variant the button runs: the last one used, else the first
             if (g.verbs.size() > 1 && load_last) {

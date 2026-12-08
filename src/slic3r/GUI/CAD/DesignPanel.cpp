@@ -559,6 +559,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     };
     m_keys_sketch['I'] = [this] {   // the grid magnet: points snap to the grid, or move freely
         m_grid_magnet = !m_grid_magnet;
+        if (m_grid_magnet && m_grid_snap) m_grid_snap->SetValue(true);   // show the grid it snaps to
         push_grid_snap();
         set_status(StatusKind::Info, m_grid_magnet ? _L("Snap to grid: on (Shift bypasses it for one click)") : _L("Snap to grid: off"));
     };
@@ -13890,18 +13891,9 @@ void DesignPanel::set_imgui_topbar(bool on)
     b.docs.push_back({"design_import_mesh", _u8L("Import mesh (STL/OBJ) as an editable B-rep solid"),              later([this] { on_import_mesh(); })});
     b.docs.push_back({"design_export",      _u8L("Export STEP…"),                                                  later([this] { on_export_step(); })});
     b.docs.push_back({"design_assistant",   _u8L("Assistant: ask a local AI agent to build or change the design. Set it up in the Assistant pane (Settings)"), later([this] { toggle_assistant(); })});
-    // Undo / Redo (the same route as Ctrl+Z) and the grid snap toggle: the wx row that held the checkbox is hidden while this bar is
-    // drawn, and the tab has no undo of its own.
+    // Undo / Redo (the same route as Ctrl+Z): the tab has no undo of its own. Snap to grid is with the sketch tools only.
     b.docs.push_back({"design_undo", _u8L("Undo (Ctrl+Z)"), later([this] { do_undo_redo(false); }), [this] { return menu_can_undo_redo(false); }});
     b.docs.push_back({"design_redo", _u8L("Redo (Ctrl+Y)"), later([this] { do_undo_redo(true); }),  [this] { return menu_can_undo_redo(true); }});
-    b.docs.push_back({"fc_sk_grid_magnet", _u8L("Snap to grid — points land on the grid (I; Shift bypasses it for one click)"),
-                      later([this] {
-                          m_grid_magnet = !m_grid_magnet;
-                          if (m_grid_magnet && m_grid_snap) m_grid_snap->SetValue(true);   // show the grid it snaps to
-                          push_grid_snap();
-                          set_status(StatusKind::Info, m_grid_magnet ? _L("Snap to grid: on (Shift bypasses it for one click)") : _L("Snap to grid: off"));
-                      }),
-                      nullptr, [this] { return m_grid_magnet; }});
     b.commit_modes = {
         {_u8L("Commit to Plate"),            _u8L("All bodies become one object with a part per body, keeping their relative positions")},
         {_u8L("Commit to Plate (as bodies)"), _u8L("Each body becomes its own object, placed on its own")},

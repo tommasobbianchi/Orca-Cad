@@ -68,7 +68,9 @@ inline std::vector<RibbonTab> build_ribbon_table()
     for (int i = 0; i < kOfferVerbCount; ++i) {
         const OfferVerb& v = kOfferVerbs[i];
         if (v.sketch_mode) {
-            const std::string g = v.family ? std::string(v.family) : std::string(kOfferRowNames[v.row]);
+            // Snap to grid keeps a button of its own: it is a toggle, and the only one, so it must not hide in a split button.
+            const std::string g = std::strcmp(v.id, "sk_grid_magnet") == 0 ? std::string("Snap to grid")
+                                  : v.family ? std::string(v.family) : std::string(kOfferRowNames[v.row]);
             group_of(2, g).verbs.push_back(&v);
             continue;
         }
