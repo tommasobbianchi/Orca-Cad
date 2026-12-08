@@ -573,11 +573,11 @@ DesignPanel::DesignPanel(wxWindow* parent)
         m_viewport->request_repaint();
     };
     m_keys_sketch['Q'] = [this] {
-        // With geometry selected, Q converts THAT geometry (6zic) — the reading
-        // everyone arrives with from other sketchers. With nothing selected it keeps its
-        // old meaning: arm construction for whatever you draw next.
+        // In Select mode with geometry selected, Q converts THAT geometry (6zic) — the reading
+        // everyone arrives with from other sketchers. Otherwise (a draw tool armed, or nothing
+        // selected) it toggles construction for whatever you draw next. Same guard as the checkbox.
         if (m_viewport && m_viewport->is_sketching() &&
-            m_viewport->toggle_sketch_construction_selection() > 0) {
+            m_viewport->sketch_is_selecting() && m_viewport->toggle_sketch_construction_selection() > 0) {
             set_status(_L("Converted the selection between construction and real geometry"));
             return;
         }
