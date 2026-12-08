@@ -57,9 +57,27 @@ def slit_through_a_bore_skin(app):
     check(len(after) == 1 and after[0][0] < before[0][0] - 7, "slit: one body, the strip is gone", "%s -> %s" % (before, after))
 
 
+def sealed_cavity_corners(app):
+    """The cavity of a tie rod adds no corner note: the part prints the same corners as before it."""
+    app.new()
+    app.sketch({"rect": [-60, -15, 60, 15]})
+    app.call("extrude", sketch=0, distance=20, boolean="new")
+
+    def corners():
+        notes = app.call("analyze_printability", body=0)["notes"]
+        kinds = ("vertical_edge", "inside_vertical_edge", "base_corner")
+        return sorted((n["kind"], len(n.get("tris", []))) for n in notes if n["kind"] in kinds)
+
+    before = corners()
+    end = next(f for f in app.call("query_topology", body=0)["faces"] if abs(f.get("normal", [0])[0]) > 0.99)
+    app.call("tie_rod", body=0, face=end["id"])
+    after = corners()
+    check(before == [("vertical_edge", 8)] and after == before, "print check: a sealed cavity adds no corner note", "%s -> %s" % (before, after))
+
+
 def main(argv):
     app = proof.App(argv[1])
-    for case in (reserved_variable_names, slit_through_a_bore_skin):
+    for case in (reserved_variable_names, slit_through_a_bore_skin, sealed_cavity_corners):
         try:
             case(app)
         except Exception as e:  # a broken case must not hide the others

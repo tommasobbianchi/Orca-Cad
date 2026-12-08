@@ -3796,6 +3796,17 @@ json dfam_extras(const TriangleMesh& m, CadDocument& doc, double ang, double lin
         };
         const double part_h = m.bounding_box().max.z() - m.bounding_box().min.z();
 
+        // The walls of a sealed cavity (a tie-rod pocket) are a shell of their own, wound inwards (negative volume):
+        // nothing there can be rounded or seen, so the corner notes below skip them.
+        std::vector<int> shell(F.size());
+        std::iota(shell.begin(), shell.end(), 0);
+        auto shell_of = [&](int t) { while (shell[size_t(t)] != t) t = shell[size_t(t)] = shell[size_t(shell[size_t(t)])]; return t; };
+        for (const auto& kv : edges)
+            if (kv.second.n == 2) shell[size_t(shell_of(kv.second.t1))] = shell_of(kv.second.t2);
+        std::vector<double> shell_volume(F.size(), 0.0);
+        for (int t = 0; t < int(F.size()); ++t)
+            shell_volume[size_t(shell_of(t))] += V[F[size_t(t)](0)].cast<double>().dot(V[F[size_t(t)](1)].cast<double>().cross(V[F[size_t(t)](2)].cast<double>()));
+
         // Tip 5: vertical_edge (convex). Tip 7: base_corner (concave wall+floor junction).
         int vert_n = 0, base_n = 0;
         double vert_longest = -1.0, base_longest = -1.0;
@@ -3859,6 +3870,7 @@ json dfam_extras(const TriangleMesh& m, CadDocument& doc, double ang, double lin
                 if (wedge < knife_min_wedge) { knife_min_wedge = wedge; knife_mid = mid; knife_norm = (n1 + n2).normalized(); }
                 continue;
             }
+            if (shell_volume[size_t(shell_of(ed.t1))] < 0.0) continue;   // inside a sealed cavity
             if (convex && std::abs(e.z()) > 0.95 && theta >= 45.0 && L >= 8.0 && part_h >= 10.0) {
                 ++vert_n;
                 if (vert_tris.size() < 2000) vert_tris.push_back(ed.t1);
