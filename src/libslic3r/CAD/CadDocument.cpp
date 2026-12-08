@@ -2215,6 +2215,15 @@ int CadDocument::add_bridge(int sketch_ref, int ent_a, int end_a, int ent_b, int
     return int(ents.size()) - 1;
 }
 
+std::string CadDocument::next_plane_name() const
+{
+    for (int n = 1;; ++n) {
+        const std::string name = "Plane" + std::to_string(n);
+        if (std::none_of(features.begin(), features.end(), [&name](const CadFeature& f) { return f.name == name; }))
+            return name;
+    }
+}
+
 int CadDocument::add_plane(int base, double offset, double angle_tilt, int axis,
                            const std::string& name)
 {

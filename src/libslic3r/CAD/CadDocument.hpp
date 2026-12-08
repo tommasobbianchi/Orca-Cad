@@ -971,6 +971,8 @@ public:
     // along its normal, optional tilt about a base axis. Produces no solid.
     int  add_plane(int base, double offset, double angle_tilt, int axis,
                    const std::string& name);
+    // Name for a new datum plane: "Plane1", "Plane2", ... the lowest number no feature is called by now.
+    std::string next_plane_name() const;
     // Datum axis: construction method axis_type determines which ref fields are read.
     int  add_axis(AxisType axis_type, const std::string& name);
     // Datum coordinate system.

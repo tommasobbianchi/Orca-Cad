@@ -3373,7 +3373,7 @@ json action_plane(DesignPanel* panel, const json& params)
     }
     doc.checkpoint();
     const int idx = doc.add_plane(params.value("base", 0), params.value("offset", 0.0),
-                                  params.value("angle", params.value("tilt", 0.0)), params.value("axis", 0), "Plane");
+                                  params.value("angle", params.value("tilt", 0.0)), params.value("axis", 0), doc.next_plane_name());
     if (idx >= 0) {
         CadFeature& pf = doc.features[size_t(idx)];
         pf.plane_type = pt;

@@ -12442,3 +12442,16 @@ TEST_CASE("tie rod: an L takes a bar in each arm", "[CadDocument][tierod]")
     CHECK(sa == Approx(200.0));
     CHECK(sb == Approx(second));
 }
+
+TEST_CASE("New datum planes are numbered, and a name in use is not taken again", "[CadDocument][datum]")
+{
+    CadDocument doc;
+    CHECK(doc.next_plane_name() == "Plane1");
+    doc.add_plane(0, 10, 0, 0, doc.next_plane_name());
+    const int second = doc.add_plane(0, 20, 0, 0, doc.next_plane_name());
+    CHECK(doc.features[size_t(second)].name == "Plane2");
+    doc.features[0].name = "Base";
+    CHECK(doc.next_plane_name() == "Plane1");   // free again
+    doc.add_plane(0, 30, 0, 0, doc.next_plane_name());
+    CHECK(doc.next_plane_name() == "Plane3");   // Plane2 is still there
+}
