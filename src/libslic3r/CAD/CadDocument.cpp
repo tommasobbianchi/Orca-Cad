@@ -43,6 +43,9 @@
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepAlgoAPI_Defeaturing.hxx>
+#include <BOPAlgo_Options.hxx>
+#include <OSD_Parallel.hxx>
+#include <OSD_ThreadPool.hxx>
 #include <BRepAlgoAPI_BooleanOperation.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
@@ -88,6 +91,7 @@
 #include <TopAbs_Orientation.hxx>   // outward-normal orientation for face-extrude
 #include <TopoDS.hxx>               // TopoDS::Edge for SurfaceFill
 #include <mutex>
+#include <cstdlib>
 #include <list>
 #include <unordered_map>
 #include <chrono>
@@ -3653,9 +3657,26 @@ static std::vector<Vec3d> sketch_line_chain(const CadFeature& sk)
     return out;
 }
 
+// OCCT runs its booleans (BRepAlgoAPI_*) and defeaturing in parallel when BOPAlgo_Options' global default says so; every
+// algorithm built afterwards inherits it, so one call covers all of them. The bundled OCCT is built with USE_TBB=OFF, so the
+// work goes to OCCT's own OSD_ThreadPool. ORCA_CAD_PARALLEL=0 turns it off. Idempotent; logs the mode once.
+static void configure_occt_parallel()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        const char* e = std::getenv("ORCA_CAD_PARALLEL");
+        const bool on = !(e && std::string(e) == "0");
+        BOPAlgo_Options::SetParallelMode(on);
+        BOOST_LOG_TRIVIAL(info) << "CAD: OCCT parallel mode " << (on ? "ON" : "OFF (ORCA_CAD_PARALLEL=0)") << ", "
+                                << (OSD_Parallel::ToUseOcctThreads() ? "OCCT thread pool" : "TBB") << ", "
+                                << OSD_ThreadPool::DefaultPool()->NbDefaultThreadsToLaunch() << " threads";
+    });
+}
+
 void CadDocument::apply_feature(TopoDS_Shape& result, bool& have_body,
                                 const TopoDS_Shape& context, const CadFeature& f) const
 {
+    configure_occt_parallel();
     switch (f.type) {
     case CadFeatureType::SmRule:
         return;   // sets the rule; bind_sheet_rules has already copied it into the features that use it
@@ -6154,6 +6175,7 @@ static int remap_feature_refs(CadFeature& f, const std::vector<CadBody>& was, co
 
 bool CadDocument::recompute()
 {
+    configure_occt_parallel();
     // Where a rebuild spends its time beyond the features themselves: logged when it took 20 ms or more.
     struct Prof {
         using clock = std::chrono::steady_clock;
