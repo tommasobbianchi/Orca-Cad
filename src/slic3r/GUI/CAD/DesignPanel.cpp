@@ -8518,7 +8518,10 @@ void DesignPanel::after_tree_edit(bool ok)
         if (m_viewport != nullptr) m_viewport->request_repaint();
         return;
     }
-    sync_recipe_to_model();   // deletes, reorders and suppressions change the document too
+    // refresh_tree() above already synced a document with features; serialising it again only to compare equal cost 0.5 s on a
+    // large import. An empty one is synced here (it clears the recipe). ORCA_CAD_SYNC_ONCE=0 syncs twice, as before.
+    static const bool sync_once = [] { const char* e = std::getenv("ORCA_CAD_SYNC_ONCE"); return !(e && std::string(e) == "0"); }();
+    if (!sync_once || m_doc.features.empty()) sync_recipe_to_model();   // deletes, reorders and suppressions change the document too
     if (m_doc.display_mesh.its.indices.empty()) {
         if (m_viewport != nullptr) m_viewport->clear_mesh();
         sync_sketch_display();   // empty body: show any un-consumed committed sketch
