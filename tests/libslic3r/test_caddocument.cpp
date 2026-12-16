@@ -12220,6 +12220,14 @@ TEST_CASE("the key text of an imported solid is kept while the shape is the same
     };
     const char* old = std::getenv("ORCA_CAD_KEY_MEMO");
     const std::string saved = old ? old : "";
+    // The memo only applies to the stable key: pin that switch on whatever the caller exported.
+    const char* stable = std::getenv("ORCA_CAD_STABLE_CACHE_KEY");
+    const std::string saved_stable = stable ? stable : "";
+#ifdef _WIN32
+    _putenv_s("ORCA_CAD_STABLE_CACHE_KEY", "");
+#else
+    unsetenv("ORCA_CAD_STABLE_CACHE_KEY");
+#endif
     for (const bool memo : {true, false}) {
         INFO("memo " << memo);
         set_env(memo ? nullptr : "0");
@@ -12247,6 +12255,11 @@ TEST_CASE("the key text of an imported solid is kept while the shape is the same
         CHECK_THAT(p.Mass(), Catch::Matchers::WithinRel(125.0, 1e-9));
     }
     set_env(saved.empty() ? nullptr : saved.c_str());
+#ifdef _WIN32
+    _putenv_s("ORCA_CAD_STABLE_CACHE_KEY", saved_stable.c_str());
+#else
+    if (stable) setenv("ORCA_CAD_STABLE_CACHE_KEY", saved_stable.c_str(), 1);
+#endif
 }
 
 #include <cstdlib>
