@@ -130,6 +130,7 @@
 #include <cereal/archives/binary.hpp>
 #include <cereal/types/array.hpp>
 #include <BRepTools.hxx>
+#include <TopTools_FormatVersion.hxx>
 #include <BRepClass_FaceClassifier.hxx>   // faces_made_by: is a point on a face
 #include <BRepLProp_SLProps.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
@@ -6221,9 +6222,14 @@ bool CadDocument::recompute()
         fp = fnv_chain(fp, modeling_origin.data(), 3 * sizeof(double));
         fp = fnv_chain(fp, &auto_close_loops, sizeof auto_close_loops);
         std::map<uint64_t, std::vector<CadBody>> seen_now;
-        auto own_hash = [&prof](const CadFeature& f) {
+        // An Import feature's bytes hold its solid, which shares its faces with the built body: every tessellation of that body
+        // (viewport, plate commit on save, at another deflection) attached new face meshes to it and so changed the key of the
+        // Import and of every feature after it, and the next edit replayed the whole document. Keys leave the meshes (and the
+        // flags meshing clears) out. ORCA_CAD_STABLE_CACHE_KEY=0 puts them back (the old keys).
+        const bool stable_key = [] { const char* e = std::getenv("ORCA_CAD_STABLE_CACHE_KEY"); return !(e && std::string(e) == "0"); }();
+        auto own_hash = [&prof, stable_key](const CadFeature& f) {
             const auto th = Prof::clock::now();
-            std::ostringstream o; { cereal::BinaryOutputArchive a(o); cad_save_feature(a, f); }
+            std::ostringstream o; { cereal::BinaryOutputArchive a(o); cad_save_feature(a, f, stable_key); }
             const std::string s = o.str();
             const uint64_t h = fnv_chain(1469598103934665603ull, s.data(), s.size());
             prof.hash_ms += Prof::since(th);
@@ -6355,7 +6361,7 @@ bool CadDocument::recompute()
                 std::ostringstream fos;
                 // cad_save_feature, not fa(features[fi]): that is the frozen legacy list, blind to every field added since v7,
                 // so a changed xf_scale (or any newer field) hit the cache entry of the old value.
-                { cereal::BinaryOutputArchive fa(fos); cad_save_feature(fa, features[fi]); }
+                { cereal::BinaryOutputArchive fa(fos); cad_save_feature(fa, features[fi], stable_key); }
                 const std::string fb = fos.str();
                 fp = fnv_chain(fp, fb.data(), fb.size());
                 prof.hash_ms += Prof::since(th);
@@ -6760,12 +6766,23 @@ std::vector<std::pair<int, int>> CadDocument::faces_made_by(int index) const
     return out;
 }
 
-std::string brep_to_string(const TopoDS_Shape& s)
+std::string brep_to_string(const TopoDS_Shape& s, bool for_key)
 {
     if (s.IsNull()) return {};
     std::ostringstream oss;
-    BRepTools::Write(s, oss);
-    return oss.str();
+    BRepTools::Write(s, oss, !for_key, false, TopTools_FormatVersion_CURRENT);
+    if (!for_key) return oss.str();
+    // Meshing a face also clears its TShape's Checked flag (BRep_Builder::UpdateFace -> Modified): drop the flag line of every
+    // entry in the TShapes section too (seven 0/1 digits on a line of their own).
+    std::istringstream in(oss.str());
+    std::string out, line;
+    bool tshapes = false;
+    while (std::getline(in, line)) {
+        if (line.rfind("TShapes", 0) == 0) tshapes = true;
+        if (tshapes && line.size() == 7 && line.find_first_not_of("01") == std::string::npos) continue;
+        out += line; out += '\n';
+    }
+    return out;
 }
 
 TopoDS_Shape brep_from_string(const std::string& d)
