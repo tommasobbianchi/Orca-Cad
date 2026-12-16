@@ -581,6 +581,7 @@ if (SLIC3R_CAD)
             CAD/SheetMetal.cpp
             CAD/SheetMetal.hpp
             CAD/CadDocument.cpp
+            CAD/CadInterference.cpp
             CAD/CadDocument.hpp
             CAD/CadFeatureFields.hpp
             CAD/ThreadStandards.cpp
