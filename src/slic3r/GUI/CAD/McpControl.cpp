@@ -76,6 +76,7 @@
 #include "slic3r/GUI/CAD/DesignOffer.hpp"   // offer table — served whole by list_verbs, fired by run_verb
 #include "slic3r/GUI/CAD/DesignTextDialog.hpp"   // vectorise_text — the headless Text tool's shared vectorisation
 
+#include "libslic3r/CAD/CadClearance.hpp"
 #include "libslic3r/CAD/CadDocument.hpp"
 #include "libslic3r/CAD/SketchEngine.hpp"
 #include "libslic3r/CAD/GeometryEngine.hpp"
@@ -4289,20 +4290,19 @@ json dfam_extras(const TriangleMesh& m, CadDocument& doc, double ang, double lin
     json pairs = json::array();
     {
         const size_t nb = std::min<size_t>(doc.bodies.size(), 12);
-        for (size_t i = 0; i < nb; ++i)
-            for (size_t j = i + 1; j < nb; ++j) {
-                if (doc.bodies[i].shape.IsNull() || doc.bodies[j].shape.IsNull()) continue;
-                const json r = distance_report(doc.bodies[i].shape, doc.bodies[j].shape);
-                if (!r["distance"].is_number()) continue;
-                const double d = r["distance"].get<double>();
+        std::vector<TopoDS_Shape> shapes;
+        for (size_t i = 0; i < nb; ++i) shapes.push_back(doc.bodies[i].shape);
+        // no pair farther than the largest clearance can be reported, so only the nearer ones are measured
+        for (const BodyGap& g : body_gaps(shapes, std::max({clearance, clear_xy, clear_z}))) {
+                const int i = g.a, j = g.b;
+                const double d = g.distance;
                 // R3: the gap is horizontal or vertical in the print frame. A horizontal gap needs clear_xy, a vertical one clear_z (layers are
                 // thicker than the XY resolution). Only for an unrotated analysis; a rotated one keeps the single clearance. The nearest point
                 // pair is one of possibly many (two parallel faces), which is fine for a face-to-face gap and a guess for a diagonal one.
                 double need = clearance;
                 const char* axis = nullptr;
-                if (rot.isIdentity(1e-9) && r.contains("point_a") && r.contains("point_b")) {
-                    const json& pa = r["point_a"]; const json& pb = r["point_b"];
-                    const double dx = jn(pb, 0) - jn(pa, 0), dy = jn(pb, 1) - jn(pa, 1), dz = jn(pb, 2) - jn(pa, 2);
+                if (rot.isIdentity(1e-9)) {
+                    const double dx = g.on_b.X() - g.on_a.X(), dy = g.on_b.Y() - g.on_a.Y(), dz = g.on_b.Z() - g.on_a.Z();
                     if (std::abs(dz) > std::hypot(dx, dy)) { need = clear_z; axis = "z"; } else { need = clear_xy; axis = "xy"; }
                 }
                 if (d > 1e-6 && d < need - 1e-9) {
@@ -4314,7 +4314,7 @@ json dfam_extras(const TriangleMesh& m, CadDocument& doc, double ang, double lin
                     if (axis) tp["axis"] = axis;
                     notes.push_back(std::move(tp));
                 }
-            }
+        }
         out["tight_pairs"] = pairs;
         out["clearance_mm"] = clearance;
     }
