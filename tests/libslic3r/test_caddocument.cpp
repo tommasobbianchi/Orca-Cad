@@ -12162,6 +12162,18 @@ TEST_CASE("clear() drops what the replay kept, and the rigid log does not grow",
 #include <BRepMesh_IncrementalMesh.hxx>
 // An imported solid shares its faces with the body it builds; meshing that body (the viewport, the plate on save) must not
 // change the replay-cache key, or the next edit replays the whole document.
+// Two imported solids as a document's first two features.
+static CadDocument two_bodies(const TopoDS_Shape& target, const TopoDS_Shape& tool)
+{
+    CadDocument doc;
+    for (const TopoDS_Shape& s : {target, tool}) {
+        CadFeature f;
+        f.type = CadFeatureType::Import; f.name = "in"; f.imported_solid = s;
+        doc.features.push_back(f);
+    }
+    return doc;
+}
+
 TEST_CASE("meshing an imported body keeps the replay cache", "[CadDocument][incremental]")
 {
     auto set_key_env = [](const char* v) {
