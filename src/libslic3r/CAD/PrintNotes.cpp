@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <initializer_list>
 #include <iomanip>
 #include <locale>
@@ -22,6 +23,9 @@
 #include <GProp_GProps.hxx>
 #include <TopoDS_Face.hxx>
 
+#include <tbb/parallel_for.h>
+
+#include "CadClearance.hpp"
 #include "CadDocument.hpp"
 #include "GeometryEngine.hpp"
 #include "libslic3r/AABBMesh.hpp"
@@ -943,13 +947,21 @@ std::string body_label(const CadDocument& doc, int b)
 void tight_pair(const Part& p, const Out& out)
 {
     const TopoDS_Shape& shape = p.doc.bodies[size_t(p.body)].shape;
-    for (int j = 0; j < int(p.doc.bodies.size()) && j < 12; ++j) {
-        const TopoDS_Shape& other = p.doc.bodies[size_t(j)].shape;
-        if (j == p.body || other.IsNull() || shape.IsNull()) continue;
-        BRepExtrema_DistShapeShape dist(shape, other);
-        if (!dist.IsDone()) continue;
-        const double d = dist.Value();
-        if (d >= p.opt.clearance - 1e-9) continue;
+    const int                           count = std::min(int(p.doc.bodies.size()), 12);
+    std::vector<std::vector<BodyGap>>   gaps;
+    gaps.resize(size_t(count));
+    const auto measure = [&](int j) { gaps[size_t(j)] = body_gaps({shape, p.doc.bodies[size_t(j)].shape}, p.opt.clearance - 1e-9); };
+    const char* serial = std::getenv("ORCA_CAD_PAR_PRINTCHECK");
+    if (serial != nullptr && std::string(serial) == "0") {
+        for (int j = 0; j < count; ++j)
+            if (j != p.body) measure(j);
+    }
+    else {
+        tbb::parallel_for(0, count, [&](int j) { if (j != p.body) measure(j); });
+    }
+    for (int j = 0; j < count; ++j) {
+        if (j == p.body || gaps[size_t(j)].empty()) continue;
+        const double      d = gaps[size_t(j)][0].distance;
         const std::string a = body_label(p.doc, p.body), b = body_label(p.doc, j);
         Note&             n = out.add(d > 1e-6 ? format(_u8L("%1% and %2% are %3% mm apart: fitted parts need about %4% mm of clearance"), a, b, num(d), num(p.opt.clearance))
                                                : format(_u8L("%1% and %2% touch: fitted parts need about %3% mm of clearance"), a, b, num(p.opt.clearance)));

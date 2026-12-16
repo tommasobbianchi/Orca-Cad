@@ -599,6 +599,8 @@ if (SLIC3R_CAD)
     list(APPEND lisbslic3r_sources
             CAD/GeometryEngine.cpp
             CAD/GeometryEngine.hpp
+            CAD/CadClearance.cpp
+            CAD/CadClearance.hpp
             CAD/TopoRemap.cpp
             CAD/TopoRemap.hpp
             CAD/Quotes.cpp

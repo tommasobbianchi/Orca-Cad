@@ -7149,6 +7149,17 @@ TEST_CASE("the print check measures each warning kind", "[Mcp][CAD]")
         REQUIRE(doc.bodies.size() == 1);
         CHECK(count(0) == 1);
     }
+    SECTION("tight_pair: the near body is named by its own number, a far one is left out") {
+        CadDocument doc;
+        add_print_body(doc, 0, 10, 10, 10);
+        add_print_body(doc, 30, 10, 10, 10);
+        add_print_body(doc, 10.1, 10, 10, 10);
+        REQUIRE(doc.recompute());
+        const std::vector<json> found = print_notes(doc, "tight_pair");
+        REQUIRE(found.size() == 1);
+        CHECK_THAT(found[0].at("value").get<double>(), WithinAbs(0.1, 1e-6));
+        CHECK_THAT(found[0].at("text").get<std::string>(), ContainsSubstring("Body 1 (Extrude) and Body 3 (Extrude) are 0.1 mm apart"));
+    }
     SECTION("tight_pair: bodies that touch, by their numbers and names") {
         CadDocument doc;
         add_print_body(doc, 0, 10, 10, 10);
