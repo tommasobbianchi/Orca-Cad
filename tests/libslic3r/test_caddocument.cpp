@@ -12196,3 +12196,43 @@ TEST_CASE("meshing an imported body keeps the replay cache", "[CadDocument][incr
     CHECK(old_key.second == 2);
     set_key_env(old ? saved.c_str() : nullptr);
 }
+
+TEST_CASE("the key text of an imported solid is kept while the shape is the same", "[CadDocument][incremental]")
+{
+    auto set_env = [](const char* v) {
+#ifdef _WIN32
+        _putenv_s("ORCA_CAD_KEY_MEMO", v ? v : "");
+#else
+        if (v) setenv("ORCA_CAD_KEY_MEMO", v, 1); else unsetenv("ORCA_CAD_KEY_MEMO");
+#endif
+    };
+    const char* old = std::getenv("ORCA_CAD_KEY_MEMO");
+    const std::string saved = old ? old : "";
+    for (const bool memo : {true, false}) {
+        INFO("memo " << memo);
+        set_env(memo ? nullptr : "0");
+        CadDocument doc = two_bodies(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10, 10, 10).Shape(),
+                                     BRepPrimAPI_MakeBox(gp_Pnt(20, 0, 0), 10, 10, 10).Shape());
+        REQUIRE(doc.recompute());
+        REQUIRE(doc.recompute());
+        CHECK(doc.replay_stats.replayed == 0);
+        // Retuning a tolerance in place keeps the same shape: with the memo its text is not written again.
+        BRep_Builder().UpdateFace(TopoDS::Face(TopExp_Explorer(doc.features[0].imported_solid, TopAbs_FACE).Current()), 1e-5);
+        REQUIRE(doc.recompute());
+        CHECK(doc.replay_stats.replayed == (memo ? 0 : 2));
+        // The same solid moved is another shape and must be rebuilt.
+        gp_Trsf t; t.SetTranslation(gp_Vec(0, 50, 0));
+        doc.features[0].imported_solid = doc.features[0].imported_solid.Moved(TopLoc_Location(t));
+        REQUIRE(doc.recompute());
+        CHECK(doc.replay_stats.replayed == 2);
+        Bnd_Box box; BRepBndLib::Add(doc.bodies[0].shape, box);
+        CHECK(box.CornerMax().Y() > 59.0);
+        // So must a different solid.
+        doc.features[0].imported_solid = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 5, 5, 5).Shape();
+        REQUIRE(doc.recompute());
+        CHECK(doc.replay_stats.replayed == 2);
+        GProp_GProps p; BRepGProp::VolumeProperties(doc.bodies[0].shape, p);
+        CHECK_THAT(p.Mass(), Catch::Matchers::WithinRel(125.0, 1e-9));
+    }
+    set_env(saved.empty() ? nullptr : saved.c_str());
+}
