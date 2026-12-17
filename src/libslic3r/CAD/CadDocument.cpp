@@ -1183,6 +1183,7 @@ void CadDocument::set_extrude_loop(CadFeature& f, int sketch_ref, const std::vec
     f.entities.clear();
     f.extrude_entities.clear();
     f.extrude_cell.clear();
+    if (!sk.imported_regions.empty()) return;   // Text/SVG extrudes whole: its picked outline matches no entity
     std::vector<int> ids;
     for (const SketchEntity& p : picked) {
         int hit = -1;
@@ -1214,7 +1215,7 @@ void CadDocument::relink_copied_loops()
         if (f.type != CadFeatureType::Extrude || f.sketch_ref >= 0 || f.extrude_src_face >= 0 || f.entities.empty()) continue;
         for (int s = i - 1; s >= 0; --s) {
             const CadFeature& sk = features[s];
-            if (sk.type != CadFeatureType::Sketch || (sk.plane.origin - f.plane.origin).norm() > 1e-6
+            if (sk.type != CadFeatureType::Sketch || !sk.imported_regions.empty() || (sk.plane.origin - f.plane.origin).norm() > 1e-6
                 || (sk.plane.normal - f.plane.normal).norm() > 1e-6 || (sk.plane.x_axis - f.plane.x_axis).norm() > 1e-6) continue;
             CadFeature linked = f;
             set_extrude_loop(linked, s, f.entities);
@@ -6540,6 +6541,20 @@ bool CadDocument::preview(const CadFeature& candidate, TriangleMesh& out_mesh,
         return false;
     }
     return true;
+}
+
+bool CadDocument::default_cut_flip(CadFeature cut, const std::function<bool(const CadFeature&)>& builds) const
+{
+    const bool on_face = cut.sketch_ref >= 0 && cut.sketch_ref < int(features.size())
+                         && (features[cut.sketch_ref].attach_face >= 0 || features[cut.sketch_ref].import_on_face);
+    auto ok = [&](bool flip) {
+        cut.flip = flip;
+        if (builds) return builds(cut);
+        TriangleMesh mesh;
+        std::string  err;
+        return preview(cut, mesh, err);
+    };
+    return !ok(on_face) && ok(!on_face) ? !on_face : on_face;
 }
 
 bool CadDocument::preview(const CadFeature& candidate, TriangleMesh& out_mesh, std::string& err) const

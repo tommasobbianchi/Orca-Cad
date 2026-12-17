@@ -12474,3 +12474,76 @@ TEST_CASE("A variable cannot take a name no expression could read", "[CadDocumen
     CHECK(doc.can_set_variable("floor", err));
     CHECK(doc.rename_variable("floor", "floor_h", err));
 }
+
+// A sketch on a face has its normal pointing out of the body, so a cut has to start flipped or it removes nothing.
+TEST_CASE("A cut from a sketch on a face starts into the material", "[CadDocument]")
+{
+    CadDocument doc;
+    const int base = doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 20, 20, 10, "Sketch");
+    doc.add_extrude(base, 20.0, false, BooleanMode::New, "Extrude");
+    REQUIRE(doc.recompute());
+    const double solid = doc.body_mass_properties(0).volume;
+
+    int top = -1;
+    for (int i = 0; i < 6 && top < 0; ++i) {
+        SketchPlane fp;
+        if (doc.plane_of_face(0, i, fp) && std::abs(fp.origin.z() - 20.0) < 1e-6 && std::abs(fp.normal.z()) > 0.5) top = i;
+    }
+    REQUIRE(top >= 0);
+
+    auto cut_on = [&](double z, double nz, bool on_face) {
+        SketchPlane pl = SketchPlane::XY();
+        pl.origin = Vec3d(0.0, 0.0, z);
+        pl.normal = Vec3d(0.0, 0.0, nz);
+        const int sk = doc.add_sketch(SketchShape::Rectangle, pl, 5, 5, 10, "Tool");
+        if (on_face) { doc.features[sk].attach_body = 0; doc.features[sk].attach_face = top; }
+        CadFeature c;
+        c.type = CadFeatureType::Extrude; c.sketch_ref = sk; c.distance = 2.0; c.mode = BooleanMode::Cut;
+        return c;
+    };
+
+    SECTION("on the top face: flipped, and it removes the pocket") {
+        CadFeature c = cut_on(20.0, 1.0, true);
+        TriangleMesh mesh; std::string err;
+        CHECK_FALSE(doc.preview(c, mesh, err)); // unflipped, it cuts air
+        c.flip = doc.default_cut_flip(c);
+        CHECK(c.flip);
+        doc.add_extrude(c.sketch_ref, c.distance, false, BooleanMode::Cut, "Cut");
+        doc.features.back().flip = c.flip;
+        REQUIRE(doc.recompute());
+        CHECK_THAT(doc.body_mass_properties(0).volume, Catch::Matchers::WithinRel(solid - 50.0, 1e-6));
+    }
+    SECTION("a face whose plane already points inwards is not flipped") {
+        CHECK_FALSE(doc.default_cut_flip(cut_on(20.0, -1.0, true)));
+    }
+    SECTION("a plane under the body cuts upwards as before") {
+        CHECK_FALSE(doc.default_cut_flip(cut_on(0.0, 1.0, false)));
+    }
+    SECTION("a free plane pointing away from the body is turned") {
+        CHECK(doc.default_cut_flip(cut_on(20.0, 1.0, false)));
+    }
+}
+
+TEST_CASE("A region pick on a Text sketch extrudes the whole text", "[CadDocument]")
+{
+    CadDocument doc;
+    CadFeature sk;
+    sk.type  = CadFeatureType::Sketch;
+    sk.name  = "Text 1";
+    sk.plane = SketchPlane::XY();
+    sk.imported_regions = { { { Vec2d(-5, -5), Vec2d(5, -5), Vec2d(5, 5), Vec2d(-5, 5) } } };
+    const int s = doc.append_feature(sk);
+    const int e = doc.add_extrude(s, 2.0, false, BooleanMode::New, "Extrude 2");
+
+    SketchEntity edge;   // one edge of the displayed outline, as a canvas loop pick hands it over
+    edge.type = SketchEntity::Type::Line;
+    edge.p0   = Vec2d(-5, -5);
+    edge.p1   = Vec2d(5, -5);
+    doc.set_extrude_loop(doc.features[e], s, { edge });
+
+    CHECK(doc.features[e].sketch_ref == s);
+    CHECK(doc.features[e].extrude_cell.empty());
+    CHECK(doc.features[e].extrude_entities.empty());
+    REQUIRE(doc.recompute());
+    CHECK(doc.bodies.size() == 1);
+}

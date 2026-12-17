@@ -5054,6 +5054,10 @@ void DesignPanel::open_text_dialog(int feat)
     } else {
         if (m_viewport && m_viewport->is_sketching()) {
             m_text_plane = m_viewport->mcp_sketch_tool().plane();
+            SketchPlane fp;   // a sketch started on a face: the text belongs to that body, like the face-selected path
+            if (m_attach_face >= 0 && m_doc.plane_of_face(m_attach_body, m_attach_face, fp)
+                && (fp.normal - m_text_plane.normal).norm() < 1e-6 && std::abs((m_text_plane.origin - fp.origin).dot(fp.normal)) < 1e-6)
+                m_text_face_body = m_attach_body;
             if (m_viewport->live_sketch_has_work()) {
                 m_viewport->sketch_confirm_pending();
                 m_viewport->finish_sketch();     // keep what was drawn: it is its own feature
@@ -5657,6 +5661,7 @@ bool DesignPanel::extrude_uses_loop() const
         && m_extrude_sketch_ref >= 0
         && m_extrude_sketch_ref == m_viewport->loop_pick_feature()
         && m_extrude_sketch_ref < int(m_doc.features.size())
+        && m_doc.features[m_extrude_sketch_ref].imported_regions.empty()   // Text/SVG: always the whole sketch
         && !m_viewport->selected_loop_entities().empty();
 }
 
@@ -14117,14 +14122,17 @@ void DesignPanel::sync_push_pull()
     const CadFeature c = build_candidate(Tool::Extrude);
     const int    mode = m_mode->GetSelection();
     const bool   chose = m_pp_mode >= 0 && mode != m_pp_mode;
+    const bool   new_cut = mode == 2 && mode != m_pp_mode && (m_pp_mode >= 0 || m_edit_index < 0);
     const double out  = c.flip ? -c.distance : c.distance;
     m_pp_mode = mode;
-    if (c.extrude_src_face < 0 || c.extrude_end != ExtrudeEnd::Blind || (mode != 1 && mode != 2)) return;
     auto builds = [this](const CadFeature& f) {
         if (m_edit_index >= 0) { CadDocument tmp = m_doc; return tmp.replace_feature(m_edit_index, f); }
         TriangleMesh mesh; std::vector<TriangleMesh> meshes; std::string err;
         return m_doc.preview(f, mesh, meshes, err);
     };
+    // A sketch: choosing Cut points it into the material. Ticking Flip afterwards stays the user's.
+    if (new_cut && c.extrude_src_face < 0) m_flip->SetValue(m_doc.default_cut_flip(c, builds));
+    if (c.extrude_src_face < 0 || c.extrude_end != ExtrudeEnd::Blind || (mode != 1 && mode != 2)) return;
     if (chose) {
         CadFeature turned = c;
         turned.distance = -c.distance;

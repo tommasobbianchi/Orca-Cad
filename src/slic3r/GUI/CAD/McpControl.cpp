@@ -1445,6 +1445,8 @@ json action_extrude(DesignPanel* panel, const json& params)
     else if (end == "through_all")  fe.extrude_end = ExtrudeEnd::ThroughAll;
     else if (end == "up_to_face")  { fe.extrude_end = ExtrudeEnd::UpToFace; fe.up_to_face = params.value("up_to_face", -1); }
     else                            fe.extrude_end = ExtrudeEnd::Blind;
+    if (mode == BooleanMode::Cut && !params.contains("flip"))
+        fe.flip = doc.default_cut_flip(fe);
     bool ok = doc.recompute();
     if (!ok) { const std::string why = doc.error; doc.undo(); doc.error = why; }
     panel->mcp_after_change();
